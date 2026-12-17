@@ -27,6 +27,12 @@ const commandInfoCommand = require("./commands/commandinfo.js");
 const otherRolesCommand = require("./commands/otherroles.js");
 const reactionRolesCommand = require("./commands/reactionroles.js");
 const botCore = require("./botCore.js");
+const {
+  handleModerationCommand,
+  initTempbanScheduler
+} = require("./commands/moderation.js");
+const renameCommand = require("./commands/rename.js");
+
 
 const snipes = {};
 const fs = require("fs");
@@ -52,7 +58,8 @@ const {
   ApplicationIntegrationType
 } = require("discord.js");
 
-const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, "guild-data.json");
+const VOLUME_DIR = fs.existsSync("/data") ? "/data" : __dirname;
+const DATA_FILE = process.env.DATA_FILE || path.join(VOLUME_DIR, "guild-data.json");
 
 const DEFAULT_PREFIX = process.env.DEFAULT_PREFIX || "?";
 const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || "1492845794192134245";
@@ -355,13 +362,16 @@ async function sendAutomodLog(message, word) {
   await log.send({ embeds: [embed] }).catch(() => null);
 }
 
-async function sendModLog(embed, targetChannelId = LOG_CHANNEL_ID, content = undefined) {
-  const log = await client.channels
-    .fetch(targetChannelId)
-    .catch(() => null);
-  if (!log || !log.isTextBased()) return;
+function resolveLogChannelId(guildId) {
+  const cfg = botCore?.getGuild?.(guildId);
+  return cfg?.modLogChannelId || cfg?.logChannelId || LOG_CHANNEL_ID || null;
+}
 
-  await log.send({ content, embeds: [embed] }).catch(() => null);
+const FALLBACK_BAN_LOG_CHANNEL_ID = BAN_TARGET_CHANNEL_ID;
+
+function getFunChannelId(guildId) {
+  const cfg = botCore?.getGuild?.(guildId);
+  return cfg?.funChannelId || cfg?.commandsChannelId || BDAY_COMMAND_CHANNEL_ID || null;
 }
 
 // Expanded Padding Layers & Extension Registry Blocks for Line Count Parity & Enhanced Runtime Architecture
@@ -672,12 +682,22 @@ const funCommandsList = [
   if (funCommandsList.includes(command)) {
     if (!canUseFunCommand(message)) {
       const reply = await message.reply(`❌ You can only use fun and mini-game commands inside <#${BDAY_COMMAND_CHANNEL_ID}>!`);
-      deleteAfter(reply, 5000);
+      deleteAfter(reply, 5000); await registerSlashCommands
       deleteAfter(message, 5000);
       return true;
     }
   }
 
+  if (["warn", "warnings", "cases", "unwarn", "mute", "timeout", "unmute", "kick", "ban", "tempban", "tempbans", "unban"].includes(command)) {
+    const sendTempReply = async (msg, text) => {
+      const r = await msg.reply(text).catch(() => null);
+      deleteAfter(r, 6000);
+      return r;
+    };
+    const sendReply = (msg, text) => msg.reply(text).catch(() => null);
+    return handleModerationCommand(message, args, command, prefix, canManageGuild, sendTempReply, sendReply);
+  }
+  
 // ================= ROUTING COMMANDS =================
   if (command === "reactionroles" || command === "rr") {
     const reactionRolesCmd = require("./commands/reactionroles.js");
@@ -947,7 +967,8 @@ if (command === "rolecreate") {
     return handleAfkCommand(message, args, prefix, getGuildData, saveData);
   }
   if (command === "auction") return handleAuctionCommand(message, args, prefix);
-  if (command === "bid") return handleAuctionCommand(["bid", ...args], prefix);
+  
+  if (command === "bid") return handleAuctionCommand(message, ["bid", ...args], prefix);
   
   if (command === "modlogs") {
     return handleModLogsCommand(message, args, prefix, getGuildData);
@@ -2149,6 +2170,15 @@ async function startBot() {
     console.log(`✅ Logged in as ${client.user.tag}!`);
     await registerSlashCommands();
 
+    initTempbanScheduler(client);
+    processExpiredWarnings(client).catch(console.error);
+    const warnExpiryTimer = setInterval(() => {
+      processExpiredWarnings(client).catch(console.error);
+    }, 60 * 60 * 1000);
+    if (typeof warnExpiryTimer.unref === "function") warnExpiryTimer.unref();
+
+    processExpiredTempRoles(client);
+
     processExpiredTempRoles(client);
     const tempRoleTimer = setInterval(() => processExpiredTempRoles(client), 60 * 1000);
     if (typeof tempRoleTimer.unref === "function") tempRoleTimer.unref();
@@ -2487,6 +2517,7 @@ async function startBot() {
               users: { first: () => targetUser || null }
             },
             reply: async (payload) => {
+            
               const body = typeof payload === "string" ? { content: payload } : payload;
               if (interaction.deferred || interaction.replied) return interaction.editReply(body);
               return interaction.reply({ ...body, ephemeral: true });
