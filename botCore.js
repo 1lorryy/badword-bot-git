@@ -11,7 +11,6 @@ const {
   initTempbanScheduler
 } = require("./commands/moderation.js");
 const roleIconCommand = require("./commands/roleicon.js");
-const roleCreateCommand = require("./commands/rolecreate.js");
 const customColorCommand = require("./commands/customcolor.js");
 const shopCommand = require("./commands/shop.js");
 const arCommand = require("./commands/ar.js");
