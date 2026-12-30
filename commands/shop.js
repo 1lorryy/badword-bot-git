@@ -1,160 +1,328 @@
-const { EmbedBuilder, ActionRowBuilder, StringSelectMenuBuilder, ButtonBuilder, ButtonStyle, ComponentType, SlashCommandBuilder } = require("discord.js");
+const fs = require("fs");
+const path = require("path");
+const {
+  EmbedBuilder,
+  ActionRowBuilder,
+  StringSelectMenuBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  SlashCommandBuilder,
+  MessageFlags
+} = require("discord.js");
+
+const VOLUME_DIR = fs.existsSync("/data") ? "/data" : path.join(__dirname, "..");
+const SHOP_FALLBACK_FILE =
+  process.env.SHOP_DATA_FILE || path.join(VOLUME_DIR, "shop-fallback.json");
+
+const CURRENCY_NAME = process.env.CURRENCY_NAME || "Coins";
+const CURRENCY_ICON = process.env.CURRENCY_ICON || "🪙";
 
 const RINGS = [
-  { key: "wood", name: "🪵 Wooden Ring", price: 5, desc: "A rough, handmade wooden band. Perfect for a budget start.", img: "https://cdn-icons-png.flaticon.com/512/3504/3504381.png" },
-  { key: "onion", name: "🍟 Plastic Onion Ring", price: 150, desc: "Smells like fast food, surprisingly durable.", img: "https://cdn-icons-png.flaticon.com/512/2553/2553691.png" },
-  { key: "code", name: "💻 Binary Code Band", price: 5000, desc: "Engraved with endless lines of high-tech server code. Only the true Unc can wield this legendary mainframe artifact.", img: "https://cdn-icons-png.flaticon.com/512/2103/2103633.png", exclusive: "1221773740434653299" },
-  { key: "skibidi", name: "🚽 Skibidi Ring", price: 10, desc: "Taxes 10% of you and your partner's job earnings to mochi.", img: "https://cdn-icons-png.flaticon.com/512/2553/2553691.png" },
-  { key: "glow", name: "✨ Glow-in-the-Dark Ring", price: 50000, desc: "Illuminates brightly during late-night gaming sessions.", img: "https://cdn-icons-png.flaticon.com/512/2904/2904838.png" },
-  { key: "supernova", name: "🌌 Supernova Diamond Ring", price: 1000000, desc: "A legendary cosmic gemstone worth an absolute fortune.", img: "https://cdn-icons-png.flaticon.com/512/1086/1086741.png" }
+  {
+    key: "wood",
+    emoji: "🪵",
+    name: "Wooden Ring",
+    price: 5,
+    rarity: "Starter",
+    desc: "A handmade wooden band — simple and classic.",
+    img: "https://cdn-icons-png.flaticon.com/512/3504/3504381.png"
+  },
+  {
+    key: "onion",
+    emoji: "🍟",
+    name: "Onion Ring",
+    price: 150,
+    rarity: "Fun",
+    desc: "Crispy, golden, and surprisingly durable.",
+    img: "https://cdn-icons-png.flaticon.com/512/2553/2553691.png"
+  },
+  {
+    key: "silver",
+    emoji: "🥈",
+    name: "Silver Band",
+    price: 1500,
+    rarity: "Uncommon",
+    desc: "Polished sterling silver for a clean everyday look.",
+    img: "https://cdn-icons-png.flaticon.com/512/3504/3504381.png"
+  },
+  {
+    key: "code",
+    emoji: "💻",
+    name: "Binary Code Band",
+    price: 5000,
+    rarity: "Rare",
+    desc: "Engraved with subtle glowing binary lines.",
+    img: "https://cdn-icons-png.flaticon.com/512/2103/2103633.png"
+  },
+  {
+    key: "glow",
+    emoji: "✨",
+    name: "Glow Ring",
+    price: 50000,
+    rarity: "Epic",
+    desc: "Shines brightly during late-night sessions.",
+    img: "https://cdn-icons-png.flaticon.com/512/2904/2904838.png"
+  },
+  {
+    key: "supernova",
+    emoji: "🌌",
+    name: "Supernova Diamond",
+    price: 1000000,
+    rarity: "Legendary",
+    desc: "A rare cosmic gemstone for the ultimate proposal.",
+    img: "https://cdn-icons-png.flaticon.com/512/1086/1086741.png"
+  }
 ];
+
+function readJsonSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+let fallbackStore = readJsonSafe(SHOP_FALLBACK_FILE) || {};
+
+function saveFallback() {
+  try {
+    fs.mkdirSync(path.dirname(SHOP_FALLBACK_FILE), { recursive: true });
+    const tmp = `${SHOP_FALLBACK_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(fallbackStore, null, 2), "utf8");
+    fs.renameSync(tmp, SHOP_FALLBACK_FILE);
+  } catch (err) {
+    console.error("[shop] Fallback save failed:", err);
+  }
+}
+
+function getAccount(guildId, userId, getGuildData) {
+  const gKey = String(guildId || "global_dm");
+  const data = typeof getGuildData === "function" ? getGuildData(gKey) : null;
+  const store = data && typeof data === "object" ? data : (fallbackStore[gKey] ||= { economy: {} });
+  if (!store.economy || typeof store.economy !== "object") store.economy = {};
+
+  const acc = store.economy[userId] || { coins: 0, balance: 0, inventory: [] };
+  const bal = Number(acc.balance ?? acc.coins ?? 0) || 0;
+  acc.coins = bal;
+  acc.balance = bal;
+  if (!Array.isArray(acc.inventory)) acc.inventory = [];
+  store.economy[userId] = acc;
+
+  return { store, acc };
+}
+
+function persistAccount(guildId, store, saveData) {
+  const gKey = String(guildId || "global_dm");
+  if (typeof saveData === "function") {
+    try {
+      saveData(gKey, store);
+    } catch (err) {
+      console.error("[shop] saveData error:", err);
+    }
+  }
+  fallbackStore[gKey] = { economy: store.economy };
+  saveFallback();
+}
 
 module.exports = {
   name: "shop",
-  aliases: ["store", "marketplace"],
-  description: "Browse the interactive paginated ring shop boutique.",
+  aliases: ["store", "ringshop", "boutique"],
+  description: "Browse and buy marriage rings in a compact paginated boutique.",
   data: new SlashCommandBuilder()
     .setName("shop")
-    .setDescription("Browse marriage rings and server shop items"),
+    .setDescription("Browse marriage rings and buy them with your balance"),
 
-  async execute(message, args, prefix, getGuildData, saveData, interaction = null) {
-    const isSlash = !!interaction;
-    const guild = isSlash ? interaction.guild : message.guild;
+  async execute(message, args = [], prefix = "?", getGuildData, saveData, interaction = null) {
+    const isSlash = Boolean(interaction);
+    const ctx = isSlash ? interaction : message;
+    const guild = ctx.guild;
     const user = isSlash ? interaction.user : message.author;
-    
-    const data = getGuildData(guild ? guild.id : "global_dm");
-    if (!data.economy) data.economy = {};
-    if (!data.economy[user.id]) data.economy[user.id] = { coins: 0, inventory: [] };
-    if (!data.economy[user.id].inventory) data.economy[user.id].inventory = [];
-    
-    const userCoins = data.economy[user.id].coins;
+    const botName = ctx.client?.user?.username || "Bot";
+    const activePrefix = typeof prefix === "string" && prefix ? prefix : "?";
+    const gKey = guild ? guild.id : "global_dm";
 
-    // Build main overview embed listing all pages / rings cleanly[cite: 6]
-    const mainEmbed = new EmbedBuilder()
-      .setColor(0xff69b4)
-      .setTitle("💍 donQuixoted Lounge • Ring Boutique")
-      .setDescription(
-        "Welcome to the interactive ring boutique! Use the dropdown menu below to flip through each ring's **dedicated page**, check full descriptions, and buy them directly[cite: 6].\n\n" +
-        "✨ **Catalog Overview:**\n" +
-        RINGS.map((r, idx) => {
-          let priceTag = `\`${r.price.toLocaleString()} DON\``;
-          if (r.exclusive && user.id === r.exclusive) priceTag = "`FREE (Unc Perk!)`";
-          return `**${idx + 1}.** ${r.name} — ${priceTag}`;
-        }).join("\n")
-      )
-      .addFields(
-        { name: "💰 Your Balance", value: `\`${userCoins.toLocaleString()} DON\``, inline: true },
-        { name: "📌 Quick Propose Tip", value: `\`${prefix}marry propose @user [ring]\``, inline: true }
-      )
-      .setThumbnail(RINGS[0].img)
-      .setFooter({ text: "Select a ring page from the dropdown menu below • donQuixoted lounge" });
+    const buildOverview = () => {
+      const { acc } = getAccount(gKey, user.id, getGuildData);
+      const lines = RINGS.map((r, i) => {
+        const owned = acc.inventory.includes(r.key) ? " ✅" : "";
+        return `**${i + 1}.** ${r.emoji} **${r.name}** — \`${r.price.toLocaleString()} ${CURRENCY_NAME}\`${owned}`;
+      });
 
-    const selectMenu = new StringSelectMenuBuilder()
-      .setCustomId("shop_ring_select")
-      .setPlaceholder("📖 Select a ring page to view...")
-      .addOptions(
-        RINGS.map((r, idx) => {
-          let descText = `Price: ${r.price.toLocaleString()} DON`;
-          if (r.exclusive && user.id === r.exclusive) descText = "Price: FREE (Special Unc Perk)";
-          else if (r.exclusive) descText = "Exclusive (Locked for you)";
+      return new EmbedBuilder()
+        .setColor(0xff69b4)
+        .setTitle(`💍 ${guild ? guild.name : botName} • Ring Boutique`)
+        .setDescription(
+          `${lines.join("\n")}\n\n` +
+          `Use the menu or buttons below to inspect a ring and buy it.`
+        )
+        .addFields(
+          { name: `${CURRENCY_ICON} Balance`, value: `\`${acc.coins.toLocaleString()} ${CURRENCY_NAME}\``, inline: true },
+          { name: "💡 Propose", value: `\`${activePrefix}marry propose @user <ring>\``, inline: true }
+        )
+        .setThumbnail(RINGS[0].img)
+        .setFooter({ text: `${botName} • Overview • ${RINGS.length} rings` });
+    };
 
-          return {
-            label: `Page ${idx + 1}: ${r.name}`,
-            description: descText,
-            value: r.key,
-            emoji: r.name.split(" ")[0]
-          };
+    const buildRingPage = (idx) => {
+      const { acc } = getAccount(gKey, user.id, getGuildData);
+      const ring = RINGS[idx];
+      const owned = acc.inventory.includes(ring.key);
+
+      return new EmbedBuilder()
+        .setColor(owned ? 0x57f287 : 0xff69b4)
+        .setTitle(`${ring.emoji} ${ring.name} (${ring.rarity})`)
+        .setDescription(
+          `${ring.desc}\n\n` +
+          `**Price:** \`${ring.price.toLocaleString()} ${CURRENCY_NAME}\`\n` +
+          `**Status:** ${owned ? "✅ Owned" : "🛒 Available"}\n` +
+          `**Propose:** \`${activePrefix}marry propose @user ${ring.key}\``
+        )
+        .addFields({
+          name: `${CURRENCY_ICON} Your Balance`,
+          value: `\`${acc.coins.toLocaleString()} ${CURRENCY_NAME}\``,
+          inline: true
         })
-      );
+        .setThumbnail(ring.img)
+        .setFooter({ text: `${botName} • Page ${idx + 1}/${RINGS.length}` });
+    };
 
-    const rowSelect = new ActionRowBuilder().addComponents(selectMenu);
+    const buildComponents = (pageIdx, disabled = false) => {
+      const select = new StringSelectMenuBuilder()
+        .setCustomId("shop_select")
+        .setPlaceholder("Jump to a ring page...")
+        .setDisabled(disabled)
+        .addOptions(
+          RINGS.map((r, i) => ({
+            label: `${i + 1}. ${r.name}`,
+            description: `${r.price.toLocaleString()} ${CURRENCY_NAME} • ${r.rarity}`,
+            value: String(i),
+            emoji: r.emoji,
+            default: pageIdx === i
+          }))
+        );
 
-    const replyPayload = { embeds: [mainEmbed], components: [rowSelect], fetchReply: true };
-    const sentMsg = isSlash ? await interaction.reply(replyPayload) : await message.reply(replyPayload);
+      const rows = [new ActionRowBuilder().addComponents(select)];
 
-    const collector = sentMsg.createMessageComponentCollector({ time: 120000 });
+      if (pageIdx === -1) {
+        rows.push(
+          new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId("shop_first")
+              .setLabel("Browse Rings ▶")
+              .setStyle(ButtonStyle.Primary)
+              .setDisabled(disabled)
+          )
+        );
+      } else {
+        const { acc } = getAccount(gKey, user.id, getGuildData);
+        const ring = RINGS[pageIdx];
+        const owned = acc.inventory.includes(ring.key);
+
+        rows.push(
+          new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId("shop_prev")
+              .setLabel("◀")
+              .setStyle(ButtonStyle.Secondary)
+              .setDisabled(disabled || pageIdx <= 0),
+            new ButtonBuilder()
+              .setCustomId("shop_home")
+              .setLabel("Overview")
+              .setStyle(ButtonStyle.Secondary)
+              .setDisabled(disabled),
+            new ButtonBuilder()
+              .setCustomId("shop_next")
+              .setLabel("▶")
+              .setStyle(ButtonStyle.Secondary)
+              .setDisabled(disabled || pageIdx >= RINGS.length - 1),
+            new ButtonBuilder()
+              .setCustomId(`shop_buy_${ring.key}`)
+              .setLabel(owned ? "Owned ✅" : `Buy (${ring.price.toLocaleString()})`)
+              .setStyle(owned ? ButtonStyle.Secondary : ButtonStyle.Success)
+              .setDisabled(disabled || owned)
+          )
+        );
+      }
+
+      return rows;
+    };
+
+    let pageIdx = -1; // -1 = overview, 0..RINGS.length-1 = ring page
+    const payload = { embeds: [buildOverview()], components: buildComponents(-1, false) };
+    const sentMsg = isSlash
+      ? await interaction.reply({ ...payload, fetchReply: true })
+      : await message.reply(payload);
+
+    const collector = sentMsg.createMessageComponentCollector({ time: 120_000 });
 
     collector.on("collect", async (i) => {
       if (i.user.id !== user.id) {
-        return i.reply({ content: "❌ This shop menu belongs to someone else!", ephemeral: true });
+        return i.reply({
+          content: "❌ This shop menu belongs to someone else.",
+          flags: MessageFlags.Ephemeral
+        });
       }
 
-      // Handle Dropdown Selection
       if (i.isStringSelectMenu()) {
-        const selectedKey = i.values[0];
-        const ring = RINGS.find(r => r.key === selectedKey);
-        const ringIndex = RINGS.findIndex(r => r.key === selectedKey) + 1;
-
-        let displayPrice = `${ring.price.toLocaleString()} DON`;
-        let exclusiveText = "";
-
-        if (ring.exclusive) {
-          if (i.user.id === ring.exclusive) {
-            displayPrice = "`FREE` *(Exclusive Unc Perk!)*";
-            exclusiveText = `💻✨ **MAINFRAME OVERRIDE:** This legendary binary code band is customized for you, Unc! Enjoy your exclusive free pricing[cite: 6].\n\n`;
-          } else {
-            exclusiveText = `🔒 *Exclusive Ring: This item is strictly restricted and can only be acquired by <@${ring.exclusive}>.*\n\n`;
-          }
-        }
-
-        const updatedCoins = data.economy[user.id] ? data.economy[user.id].coins : 0;
-
-        const pageEmbed = new EmbedBuilder()
-          .setColor(0xff69b4)
-          .setTitle(`📖 Ring Page ${ringIndex} of ${RINGS.length} • ${ring.name}`)
-          .setDescription(
-            `**Price:** ${displayPrice}\n` +
-            `**Description:** ${ring.desc}\n\n` +
-            exclusiveText +
-            `*To propose with this ring, use:*\n\`${prefix}marry propose @user ${ring.key}\``
-          )
-          .setThumbnail(ring.img)
-          .addFields({ name: "💰 Your Balance", value: `\`${updatedCoins.toLocaleString()} DON\``, inline: true })
-          .setFooter({ text: `donQuixoted lounge • Page ${ringIndex}/${RINGS.length}` });
-
-        const rowComponents = new ActionRowBuilder().addComponents(selectMenu);
-        const rowButton = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId(`buy_ring_${ring.key}`)
-            .setLabel(`🛒 Buy ${ring.name}`)
-            .setStyle(ButtonStyle.Success)
-        );
-
-        await i.update({ embeds: [pageEmbed], components: [rowComponents, rowButton] });
+        pageIdx = Number.parseInt(i.values[0], 10);
+        return i.update({
+          embeds: [buildRingPage(pageIdx)],
+          components: buildComponents(pageIdx, false)
+        });
       }
 
-      // Handle Buy Button Click
-      if (i.isButton() && i.customId.startsWith("buy_ring_")) {
-        const ringKey = i.customId.replace("buy_ring_", "");
-        const ring = RINGS.find(r => r.key === ringKey);
+      if (i.isButton()) {
+        if (i.customId === "shop_first") pageIdx = 0;
+        else if (i.customId === "shop_home") pageIdx = -1;
+        else if (i.customId === "shop_prev") pageIdx = Math.max(0, pageIdx - 1);
+        else if (i.customId === "shop_next") pageIdx = Math.min(RINGS.length - 1, pageIdx + 1);
+        else if (i.customId.startsWith("shop_buy_")) {
+          const key = i.customId.replace("shop_buy_", "");
+          const ring = RINGS.find((r) => r.key === key);
+          if (!ring) {
+            return i.reply({ content: "❌ Ring not found.", flags: MessageFlags.Ephemeral });
+          }
 
-        if (!ring) {
-          return i.reply({ content: "❌ Ring not found!", ephemeral: true });
+          const { store, acc } = getAccount(gKey, user.id, getGuildData);
+          if (acc.inventory.includes(ring.key)) {
+            return i.reply({ content: `✅ You already own **${ring.name}**.`, flags: MessageFlags.Ephemeral });
+          }
+          if (acc.coins < ring.price) {
+            return i.reply({
+              content: `❌ You need \`${ring.price.toLocaleString()} ${CURRENCY_NAME}\` (you have \`${acc.coins.toLocaleString()}\`).`,
+              flags: MessageFlags.Ephemeral
+            });
+          }
+
+          const nextBal = Number((acc.coins - ring.price).toFixed(2));
+          acc.coins = nextBal;
+          acc.balance = nextBal;
+          acc.inventory.push(ring.key);
+          persistAccount(gKey, store, saveData);
+
+          await i.update({
+            embeds: [buildRingPage(pageIdx)],
+            components: buildComponents(pageIdx, false)
+          });
+          return i.followUp({
+            content: `✅ Purchased **${ring.emoji} ${ring.name}**! Use \`${activePrefix}marry propose @user ${ring.key}\`.`,
+            flags: MessageFlags.Ephemeral
+          });
         }
 
-        if (ring.exclusive && i.user.id !== ring.exclusive) {
-          return i.reply({ content: "❌ This ring is exclusive and cannot be purchased by you!", ephemeral: true });
-        }
-
-        const userAccount = data.economy[user.id];
-        const cost = (ring.exclusive && i.user.id === ring.exclusive) ? 0 : ring.price;
-
-        if (userAccount.coins < cost) {
-          return i.reply({ content: `❌ You need **${cost.toLocaleString()} DON** to buy the ${ring.name}, but you only have **${userAccount.coins.toLocaleString()} DON**!`, ephemeral: true });
-        }
-
-        userAccount.coins -= cost;
-        if (!userAccount.inventory.includes(ring.key)) {
-          userAccount.inventory.push(ring.key);
-        }
-
-        saveData(guild ? guild.id : "global_dm", data);
-
-        await i.reply({ 
-          content: `✅ Successfully purchased the **${ring.name}** for **${cost.toLocaleString()} DON**! You can now use it in your marriage proposals (` + "`" + `${prefix}marry propose @user ${ring.key}` + "`" + `).`, 
-          ephemeral: true 
+        return i.update({
+          embeds: [pageIdx === -1 ? buildOverview() : buildRingPage(pageIdx)],
+          components: buildComponents(pageIdx, false)
         });
       }
     });
+
+    collector.on("end", () => {
+      sentMsg.edit({ components: buildComponents(pageIdx, true) }).catch(() => null);
+    });
+
+    return sentMsg;
   }
 };
