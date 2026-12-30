@@ -1,87 +1,245 @@
-const { PermissionsBitField } = require("discord.js");
-const Jimp = require("jimp");
+const { PermissionFlagsBits } = require("discord.js");
+
+let JimpLib = null;
+try {
+  const loaded = require("jimp");
+  JimpLib = loaded?.Jimp || loaded;
+} catch {
+  JimpLib = null;
+}
+
+const MAX_ICON_BYTES = 256 * 1024; // Discord role icon limit (256 KB)
+const FETCH_TIMEOUT_MS = 10_000;
+
+function extractRoleId(input) {
+  if (!input) return null;
+  const match = String(input).trim().match(/^<?@?&?(\d{15,22})>?$/);
+  return match ? match[1] : null;
+}
+
+async function resolveRole(message, args) {
+  const mentioned = message.mentions?.roles?.first();
+  if (mentioned) return mentioned;
+
+  const first = args[0];
+  if (!first) return null;
+
+  const id = extractRoleId(first);
+  if (id) {
+    return (
+      message.guild.roles.cache.get(id) ||
+      (await message.guild.roles.fetch(id).catch(() => null))
+    );
+  }
+
+  const lower = String(first).toLowerCase();
+  return message.guild.roles.cache.find((r) => r.name.toLowerCase() === lower) || null;
+}
+
+async function fetchBufferWithTimeout(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} while downloading media`);
+    }
+    const contentLength = Number(res.headers.get("content-length") || 0);
+    if (contentLength > MAX_ICON_BYTES * 8) {
+      throw new Error("Remote file is too large to process");
+    }
+    const arr = await res.arrayBuffer();
+    return Buffer.from(arr);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resizeWithJimp(inputBuffer) {
+  if (!JimpLib) return null;
+
+  if (typeof JimpLib.read === "function") {
+    const img = await JimpLib.read(inputBuffer);
+    if (typeof img.cover === "function") img.cover(128, 128);
+    else if (typeof img.resize === "function") img.resize(128, 128);
+
+    if (typeof img.getBufferAsync === "function") {
+      const mime = JimpLib.MIME_PNG || "image/png";
+      return img.getBufferAsync(mime);
+    }
+    if (typeof img.getBuffer === "function") {
+      return img.getBuffer("image/png");
+    }
+  }
+
+  return null;
+}
+
+function resolveIconSource(message, args) {
+  const secondArg = String(args[1] || "").trim();
+
+  if (["clear", "remove", "reset", "none"].includes(secondArg.toLowerCase())) {
+    return { mode: "clear" };
+  }
+
+  const attachment = message.attachments?.first();
+  if (attachment?.url) {
+    const isGif =
+      /\.gif(\?|$)/i.test(attachment.name || "") ||
+      /\.gif(\?|$)/i.test(attachment.url || "") ||
+      attachment.contentType === "image/gif";
+    return { mode: "url", url: attachment.url, preferGif: isGif };
+  }
+
+  if (!secondArg) return null;
+
+  const emojiMatch = secondArg.match(/^<a?:[\w~]+:(\d{15,22})>$/);
+  if (emojiMatch) {
+    const emojiId = emojiMatch[1];
+    return {
+      mode: "url",
+      url: `https://cdn.discordapp.com/emojis/${emojiId}.png?size=128`,
+      preferGif: false
+    };
+  }
+
+  try {
+    const parsed = new URL(secondArg);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      const isGif = /\.gif(\?|$)/i.test(parsed.pathname);
+      return { mode: "url", url: parsed.toString(), preferGif: isGif };
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
 
 module.exports = {
   name: "roleicon",
-  description: "Set a custom role icon using gallery uploads, image URLs, or static/animated emojis from any server.",
-  async execute(message, args) {
-    // 1. Permission checks
-    if (!message.member.permissions.has(PermissionsBitField.Flags.ManageRoles)) {
-      return message.reply("❌ You need the **Manage Roles** permission to use this command.");
+  aliases: ["ricon", "setroleicon"],
+  description: "Set or clear a custom role icon from an upload, URL, or custom emoji.",
+
+  async execute(message, args = [], prefix = "?") {
+    if (!message?.guild || message.author?.bot) return;
+
+    const activePrefix = typeof prefix === "string" && prefix ? prefix : "?";
+    const guild = message.guild;
+    const executor = message.member;
+
+    if (!executor?.permissions?.has(PermissionFlagsBits.ManageRoles)) {
+      return message.reply({
+        content: "❌ You need **Manage Roles** to use this command.",
+        allowedMentions: { parse: [] }
+      });
     }
 
-    if (!message.guild.members.me.permissions.has(PermissionsBitField.Flags.ManageRoles)) {
-      return message.reply("❌ I am missing the **Manage Roles** permission in this server.");
+    const botMember = guild.members.me || (await guild.members.fetchMe().catch(() => null));
+    if (!botMember?.permissions?.has(PermissionFlagsBits.ManageRoles)) {
+      return message.reply({
+        content: "❌ I need **Manage Roles** in this server to edit role icons.",
+        allowedMentions: { parse: [] }
+      });
     }
 
-    // 2. Identify target role
-    const role = message.mentions.roles.first() || 
-                 message.guild.roles.cache.get(args[0]) || 
-                 message.guild.roles.cache.find(r => r.name.toLowerCase() === args[0]?.toLowerCase());
-
+    const role = await resolveRole(message, args);
     if (!role) {
-      return message.reply("❌ Please specify a valid role.\n**Usage:** `?roleicon @role [upload image/GIF, paste link, or use custom emoji]`");
+      return message.reply({
+        content:
+          `💡 Usage: \`${activePrefix}roleicon <@role|ID> <upload|URL|emoji|clear>\``,
+        allowedMentions: { parse: [] }
+      });
     }
 
-    // 3. Extract image URL (Gallery upload, URL link, or Custom Emoji)
-    let iconUrl = null;
+    if (role.id === guild.id) {
+      return message.reply({
+        content: "❌ You cannot set an icon on `@everyone`.",
+        allowedMentions: { parse: [] }
+      });
+    }
 
-    if (message.attachments.size > 0) {
-      // Handles gallery uploads (PNG, JPG, GIF)
-      iconUrl = message.attachments.first().url;
-    } else if (args[1]) {
-      // Matches both static <:name:id> and animated <a:name:id> emojis from ANY server
-      const emojiMatch = args[1].match(/<a?:.+?:(\d+)>/);
-      if (emojiMatch) {
-        const emojiId = emojiMatch[1];
-        // Fetch static PNG stream from Discord CDN to prevent HTTP 415 errors
-        iconUrl = `https://cdn.discordapp.com/emojis/${emojiId}.png?size=128`;
-      } else if (args[1].startsWith("http://") || args[1].startsWith("https://")) {
-        iconUrl = args[1];
+    if (role.position >= botMember.roles.highest.position) {
+      return message.reply({
+        content: `❌ **${role.name}** is above or equal to my highest role.`,
+        allowedMentions: { parse: [] }
+      });
+    }
+
+    const source = resolveIconSource(message, args);
+    if (!source) {
+      return message.reply({
+        content:
+          `❌ Provide an image/GIF attachment, an image URL, a custom emoji, or \`clear\`.\n` +
+          `Example: \`${activePrefix}roleicon @VIP :sparkles:\``,
+        allowedMentions: { parse: [] }
+      });
+    }
+
+    const auditReason = `Role icon updated by ${message.author.tag} (${message.author.id})`;
+
+    if (source.mode === "clear") {
+      try {
+        await role.setIcon(null, auditReason);
+        return message.reply({
+          content: `✅ Cleared the icon for **${role.name}**.`,
+          allowedMentions: { parse: [] }
+        });
+      } catch (err) {
+        return message.reply({
+          content: `❌ Could not clear the icon for **${role.name}**: ${err.message}`,
+          allowedMentions: { parse: [] }
+        });
       }
     }
 
-    if (!iconUrl) {
-      return message.reply("❌ No valid image found! Please attach a photo/GIF, paste an image link, or send a custom emoji.");
-    }
-
-    const processingMsg = await message.reply("🔄 *Processing media & resizing for role icon...*");
+    const statusMsg = await message.reply({
+      content: "🔄 Processing role icon...",
+      allowedMentions: { parse: [] }
+    });
 
     try {
-      let finalBuffer = null;
+      const rawBuffer = await fetchBufferWithTimeout(source.url);
+      let iconPayload = rawBuffer;
 
-      // 4. Process image/emoji
-      if (iconUrl.includes(".gif") && !iconUrl.includes("cdn.discordapp.com/emojis/")) {
-        // Direct fetch for animated GIFs to preserve original structure
-        const response = await fetch(iconUrl);
-        if (!response.ok) throw new Error(`Failed to fetch GIF (HTTP ${response.status})`);
-        const arrayBuffer = await response.arrayBuffer();
-        finalBuffer = Buffer.from(arrayBuffer);
-      } else {
-        // Use Jimp for auto-resizing static images, gallery uploads, and emoji streams
-        const image = await Jimp.read(iconUrl);
-        image.resize(128, 128);
-        finalBuffer = await image.getBufferAsync(Jimp.MIME_PNG);
+      if (!source.preferGif) {
+        const resized = await resizeWithJimp(rawBuffer).catch(() => null);
+        if (resized && resized.length > 0) {
+          iconPayload = resized;
+        }
       }
 
-      // 5. Update the role icon via Discord API
-      await role.setIcon(finalBuffer);
+      if (iconPayload.length > MAX_ICON_BYTES) {
+        return statusMsg.edit({
+          content: `❌ Image is **${(iconPayload.length / 1024).toFixed(1)} KB**, which exceeds Discord's **256 KB** role icon limit.`,
+          allowedMentions: { parse: [] }
+        });
+      }
 
-      return processingMsg.edit(`✅ Successfully updated the custom role icon for **${role.name}**!`);
+      await role.setIcon(iconPayload, auditReason);
+      return statusMsg.edit({
+        content: `✅ Updated the icon for **${role.name}**.`,
+        allowedMentions: { parse: [] }
+      });
     } catch (err) {
-      console.error("RoleIcon Execution Error:", err);
+      console.error("[roleicon] Error:", err);
 
-      let errorReason = "An unexpected error occurred while processing the image.";
-
-      if (err.code === 50013) {
-        errorReason = `Discord rejected the edit because **${role.name}** is positioned higher than or equal to my bot role in Server Settings > Roles.`;
-      } else if (err.code === 50001) {
-        errorReason = "Server lacks Boost Level 2 features required for custom role icons.";
-      } else if (err.code === 50035 || err.message?.includes("256")) {
-        errorReason = "Image size exceeds Discord's **256 KB** limit or format is unsupported.";
+      let reason = "Could not process or apply that role icon.";
+      if (err?.code === 50013) {
+        reason = `**${role.name}** is positioned above or equal to my highest role.`;
+      } else if (err?.code === 50001) {
+        reason = "This server doesn't have custom role icons unlocked yet (Boost Level 2 / feature required).";
+      } else if (err?.code === 50035 || /256|size|format/i.test(err?.message || "")) {
+        reason = "Discord rejected the file (must be under **256 KB** and PNG/JPG/GIF).";
+      } else if (err?.name === "AbortError") {
+        reason = "Timed out while downloading the image.";
       }
 
-      return processingMsg.edit(`❌ **Failed to set role icon:** ${errorReason}\n\`\`\`${err.message}\`\`\``);
+      return statusMsg.edit({
+        content: `❌ **Failed to set icon:** ${reason}`,
+        allowedMentions: { parse: [] }
+      });
     }
   }
 };
