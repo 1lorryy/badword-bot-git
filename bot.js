@@ -29,7 +29,6 @@ const {
   handleModerationCommand,
   initTempbanScheduler
 } = require("./commands/moderation.js");
-const renameCommand = require("./commands/rename.js");
 
 
 const snipes = {};
