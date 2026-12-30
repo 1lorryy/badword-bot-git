@@ -4,7 +4,8 @@ const { EmbedBuilder, PermissionsBitField } = require("discord.js");
 
 const VOLUME_DIR = fs.existsSync("/data") ? "/data" : __dirname;
 const AFK_FALLBACK_FILE = process.env.AFK_DATA_FILE || path.join(VOLUME_DIR, "afk-fallback.json");
-const AFK_RETURN_GRACE_MS = 10_000; // Prevents instant accidental clear right after setting AFK
+const AFK_BACKUP_FILE = `${AFK_FALLBACK_FILE}.bak`;
+const AFK_RETURN_GRACE_MS = 10_000;
 
 const globalAfkUsers = new Map();
 const serverAfkUsers = new Map();
@@ -26,31 +27,43 @@ function cleanAfkPrefix(str) {
   return str.replace(/^(\[AFK\]\s*)+/gi, "").trim();
 }
 
-function loadFallbackStore() {
+function readJsonSafe(filePath) {
   try {
-    if (!fs.existsSync(AFK_FALLBACK_FILE)) {
-      return { global: {}, servers: {} };
-    }
-    const raw = fs.readFileSync(AFK_FALLBACK_FILE, "utf8");
-    const parsed = raw.trim() ? JSON.parse(raw) : {};
-    return {
-      global: parsed.global && typeof parsed.global === "object" ? parsed.global : {},
-      servers: parsed.servers && typeof parsed.servers === "object" ? parsed.servers : {}
-    };
-  } catch (err) {
-    console.error("[afk] Failed to load fallback store:", err);
-    return { global: {}, servers: {} };
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
   }
+}
+
+function loadFallbackStore() {
+  const parsed = readJsonSafe(AFK_FALLBACK_FILE) || readJsonSafe(AFK_BACKUP_FILE) || {};
+  return {
+    global: parsed.global && typeof parsed.global === "object" ? parsed.global : {},
+    servers: parsed.servers && typeof parsed.servers === "object" ? parsed.servers : {}
+  };
 }
 
 let fallbackStore = loadFallbackStore();
 
 function saveFallbackStore() {
   try {
+    const serialized = JSON.stringify(fallbackStore, null, 2);
     fs.mkdirSync(path.dirname(AFK_FALLBACK_FILE), { recursive: true });
-    const tmpFile = `${AFK_FALLBACK_FILE}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(fallbackStore, null, 2), "utf8");
+    const tmpFile = `${AFK_FALLBACK_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, serialized, "utf8");
     fs.renameSync(tmpFile, AFK_FALLBACK_FILE);
+
+    try {
+      const bakTmp = `${AFK_BACKUP_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(bakTmp, serialized, "utf8");
+      fs.renameSync(bakTmp, AFK_BACKUP_FILE);
+    } catch {
+      // Non-fatal backup failure
+    }
   } catch (err) {
     console.error("[afk] Failed to save fallback store:", err);
   }
@@ -58,7 +71,7 @@ function saveFallbackStore() {
 
 function ensureGuildAfk(guildId, getGuildData) {
   if (!guildId || typeof getGuildData !== "function") return null;
-  const gData = getGuildData(guildId);
+  const gData = getGuildData(String(guildId));
   if (!gData || typeof gData !== "object") return null;
   if (!gData.afk || typeof gData.afk !== "object") {
     gData.afk = { global: {}, servers: {} };
@@ -68,10 +81,12 @@ function ensureGuildAfk(guildId, getGuildData) {
   return gData.afk;
 }
 
-function persistAfk(saveData) {
+function persistAfk(guildId, getGuildData, saveData) {
   if (typeof saveData === "function") {
     try {
-      saveData();
+      const gData = guildId && typeof getGuildData === "function" ? getGuildData(String(guildId)) : null;
+      if (gData) saveData(String(guildId), gData);
+      else saveData();
     } catch (err) {
       console.error("[afk] saveData error:", err);
     }
@@ -95,18 +110,26 @@ async function restoreNickname(member, oldNickname) {
   }
 }
 
-async function handleAfkCommand(message, args = [], prefix = "?", getGuildData, saveData) {
-  if (!message.guild || message.author.bot) return;
+function getActiveAfk(guildId, userId) {
+  const globalEntry = globalAfkUsers.get(userId);
+  if (globalEntry) return { entry: globalEntry, scope: "global" };
+  const serverKey = `${guildId}:${userId}`;
+  const serverEntry = serverAfkUsers.get(serverKey);
+  if (serverEntry) return { entry: serverEntry, scope: "server" };
+  return null;
+}
 
-  const sub = (args[0] || "").toLowerCase();
+async function handleAfkCommand(message, args = [], prefix = "?", getGuildData, saveData) {
+  if (!message?.guild || message.author?.bot) return;
+
+  const activePrefix = typeof prefix === "string" && prefix ? prefix : "?";
+  const sub = String(args[0] || "").toLowerCase();
   const serverKey = `${message.guild.id}:${message.author.id}`;
   const member = message.member;
 
-  // Allow explicit clear/off
   if (["off", "clear", "back", "remove"].includes(sub)) {
-    const existingGlobal = globalAfkUsers.get(message.author.id);
-    const existingServer = serverAfkUsers.get(serverKey);
-    const existing = existingGlobal || existingServer;
+    const active = getActiveAfk(message.guild.id, message.author.id);
+    const existing = active?.entry || null;
 
     globalAfkUsers.delete(message.author.id);
     serverAfkUsers.delete(serverKey);
@@ -121,22 +144,22 @@ async function handleAfkCommand(message, args = [], prefix = "?", getGuildData, 
       if (originAfk) delete originAfk.global[message.author.id];
     }
 
-    persistAfk(saveData);
+    persistAfk(message.guild.id, getGuildData, saveData);
     if (existing && member) {
       await restoreNickname(member, existing.oldNickname);
     }
-    return message.reply({ content: "✅ Removed your AFK status.", allowedMentions: { parse: [] } }).catch(() => null);
+
+    return message
+      .reply({ content: "✅ Removed your AFK status.", allowedMentions: { parse: [] } })
+      .catch(() => null);
   }
 
   const isGlobal = sub === "global";
   const reasonParts = isGlobal ? args.slice(1) : args;
   const reason = reasonParts.join(" ").trim().slice(0, 200) || "Stepped away";
 
-  const existingGlobal = globalAfkUsers.get(message.author.id);
-  const existingServer = serverAfkUsers.get(serverKey);
-  const existingAfk = existingGlobal || existingServer;
-
-  let originalName = existingAfk?.oldNickname;
+  const existing = getActiveAfk(message.guild.id, message.author.id)?.entry || null;
+  let originalName = existing?.oldNickname;
   if (!originalName && member) {
     originalName = member.nickname ? cleanAfkPrefix(member.nickname) : member.user.username;
   }
@@ -144,7 +167,7 @@ async function handleAfkCommand(message, args = [], prefix = "?", getGuildData, 
   const afkData = {
     reason,
     since: Date.now(),
-    pings: Array.isArray(existingAfk?.pings) ? existingAfk.pings : [],
+    pings: Array.isArray(existing?.pings) ? existing.pings : [],
     oldNickname: originalName || message.author.username,
     originGuildId: message.guild.id,
     scope: isGlobal ? "global" : "server"
@@ -155,18 +178,16 @@ async function handleAfkCommand(message, args = [], prefix = "?", getGuildData, 
   if (isGlobal) {
     serverAfkUsers.delete(serverKey);
     if (gAfk) delete gAfk.servers[serverKey];
-
     globalAfkUsers.set(message.author.id, afkData);
     if (gAfk) gAfk.global[message.author.id] = afkData;
   } else {
     globalAfkUsers.delete(message.author.id);
     if (gAfk) delete gAfk.global[message.author.id];
-
     serverAfkUsers.set(serverKey, afkData);
     if (gAfk) gAfk.servers[serverKey] = afkData;
   }
 
-  persistAfk(saveData);
+  persistAfk(message.guild.id, getGuildData, saveData);
 
   if (
     member &&
@@ -185,13 +206,13 @@ async function handleAfkCommand(message, args = [], prefix = "?", getGuildData, 
         new EmbedBuilder()
           .setColor(0x2b2d31)
           .setAuthor({
-            name: `${message.author.username} went AFK`,
-            iconURL: message.author.displayAvatarURL({ dynamic: true })
+            name: `${message.author.username} is now AFK`,
+            iconURL: message.author.displayAvatarURL({ size: 256 })
           })
           .setDescription(
             `💤 **Reason:** ${reason}\n` +
-            `🌐 **Scope:** ${isGlobal ? "`Global`" : "`Server Only`"}\n` +
-            `💡 *Tip: Use \`${prefix}afk off\` to clear manually.*`
+            `🌐 **Scope:** \`${isGlobal ? "Global" : "Server Only"}\`\n` +
+            `💡 Clear anytime with \`${activePrefix}afk off\` or by sending a message.`
           )
           .setFooter({ text: `${botName} • AFK System` })
           .setTimestamp()
@@ -202,20 +223,20 @@ async function handleAfkCommand(message, args = [], prefix = "?", getGuildData, 
 }
 
 async function handleAfkMentionsAndReturn(message, prefix = "?", getGuildData, saveData) {
-  if (!message.guild || message.author.bot) return false;
+  if (!message?.guild || message.author?.bot) return false;
 
+  const activePrefix = typeof prefix === "string" && prefix ? prefix : "?";
   const serverKey = `${message.guild.id}:${message.author.id}`;
-  const globalAfk = globalAfkUsers.get(message.author.id);
-  const serverAfk = serverAfkUsers.get(serverKey);
-  const authorAfk = globalAfk || serverAfk;
+  const authorAfkState = getActiveAfk(message.guild.id, message.author.id);
+  const authorAfk = authorAfkState?.entry || null;
 
-  const lowerContent = message.content.trim().toLowerCase();
+  const lowerContent = String(message.content || "").trim().toLowerCase();
   const isAfkCommand =
-    lowerContent === `${prefix.toLowerCase()}afk` ||
-    lowerContent.startsWith(`${prefix.toLowerCase()}afk `);
+    lowerContent === `${activePrefix.toLowerCase()}afk` ||
+    lowerContent.startsWith(`${activePrefix.toLowerCase()}afk `);
 
-  // 1. Return handler (with grace period so AFK stays active if they just set it)
-  if (authorAfk && !isAfkCommand && Date.now() - authorAfk.since >= AFK_RETURN_GRACE_MS) {
+  // 1. Return handler (with grace period so AFK isn't cleared immediately on set)
+  if (authorAfk && !isAfkCommand && Date.now() - Number(authorAfk.since || 0) >= AFK_RETURN_GRACE_MS) {
     globalAfkUsers.delete(message.author.id);
     serverAfkUsers.delete(serverKey);
 
@@ -230,20 +251,24 @@ async function handleAfkMentionsAndReturn(message, prefix = "?", getGuildData, s
       delete currentAfk.servers[serverKey];
     }
 
-    persistAfk(saveData);
+    persistAfk(message.guild.id, getGuildData, saveData);
 
-    const awayFor = formatDuration(Date.now() - authorAfk.since);
+    const awayFor = formatDuration(Date.now() - Number(authorAfk.since || Date.now()));
     if (message.member) {
       await restoreNickname(message.member, authorAfk.oldNickname);
     }
 
-    let pingList = "*No pings received while away.*";
-    if (Array.isArray(authorAfk.pings) && authorAfk.pings.length > 0) {
-      pingList = authorAfk.pings
-        .slice(-5)
-        .map((p, i) => `**${i + 1}.** **${p.authorTag}** ➔ [Jump to Message](${p.url})`)
-        .join("\n");
-    }
+    const pings = Array.isArray(authorAfk.pings) ? authorAfk.pings : [];
+    const pingList =
+      pings.length > 0
+        ? pings
+            .slice(-6)
+            .map((p, i) => {
+              const ts = p.time ? ` • <t:${Math.floor(Number(p.time) / 1000)}:R>` : "";
+              return `**${i + 1}.** **${p.authorTag}** ➔ [Jump](${p.url})${ts}`;
+            })
+            .join("\n")
+        : "*No pings received while away.*";
 
     const botName = message.client?.user?.username || "Bot";
     const displayName = cleanAfkPrefix(message.member?.displayName || message.author.username);
@@ -255,10 +280,10 @@ async function handleAfkMentionsAndReturn(message, prefix = "?", getGuildData, s
             .setColor(0x57f287)
             .setAuthor({
               name: `Welcome back, ${displayName}!`,
-              iconURL: message.author.displayAvatarURL({ dynamic: true })
+              iconURL: message.author.displayAvatarURL({ size: 256 })
             })
-            .setDescription(`⏱️ **Away for:** \`${awayFor}\` | 💬 **Reason:** ${authorAfk.reason}`)
-            .addFields({ name: "📬 Missed Mentions", value: pingList })
+            .setDescription(`⏱️ **Away:** \`${awayFor}\` • 💬 **Reason:** ${authorAfk.reason}`)
+            .addFields({ name: `📬 Missed Mentions (${pings.length})`, value: pingList })
             .setFooter({ text: `${botName} • AFK System` })
             .setTimestamp()
         ],
@@ -266,42 +291,47 @@ async function handleAfkMentionsAndReturn(message, prefix = "?", getGuildData, s
       })
       .catch(() => null);
 
-    return false;
+    return true;
   }
 
-  // 2. Mention detector (keeps AFK active for pinged users)
-  if (message.mentions?.users?.size) {
+  // 2. Mention detector (logs pings + jump links + alerts sender)
+  const mentionedUsers = message.mentions?.users;
+  if (mentionedUsers && mentionedUsers.size > 0) {
+    const notifiedIds = new Set();
     let anyLogged = false;
 
-    for (const user of message.mentions.users.values()) {
-      if (user.id === message.author.id) continue;
+    for (const user of mentionedUsers.values()) {
+      if (!user || user.bot || user.id === message.author.id || notifiedIds.has(user.id)) continue;
 
+      const targetState = getActiveAfk(message.guild.id, user.id);
+      if (!targetState) continue;
+
+      notifiedIds.add(user.id);
+      const { entry: afkInfo, scope } = targetState;
       const targetKey = `${message.guild.id}:${user.id}`;
-      const isGlobalTarget = globalAfkUsers.has(user.id);
-      const afkInfo = isGlobalTarget ? globalAfkUsers.get(user.id) : serverAfkUsers.get(targetKey);
-      if (!afkInfo) continue;
+      const awayFor = formatDuration(Date.now() - Number(afkInfo.since || Date.now()));
 
-      const awayFor = formatDuration(Date.now() - afkInfo.since);
       if (!Array.isArray(afkInfo.pings)) afkInfo.pings = [];
       afkInfo.pings.push({
         authorTag: message.author.username,
         url: message.url,
         time: Date.now()
       });
-      if (afkInfo.pings.length > 20) afkInfo.pings.shift();
+      if (afkInfo.pings.length > 25) afkInfo.pings.shift();
 
-      if (isGlobalTarget && afkInfo.originGuildId) {
+      if (scope === "global" && afkInfo.originGuildId) {
         const originAfk = ensureGuildAfk(afkInfo.originGuildId, getGuildData);
         if (originAfk) originAfk.global[user.id] = afkInfo;
       }
 
       const currentAfk = ensureGuildAfk(message.guild.id, getGuildData);
       if (currentAfk) {
-        if (isGlobalTarget) currentAfk.global[user.id] = afkInfo;
+        if (scope === "global") currentAfk.global[user.id] = afkInfo;
         else currentAfk.servers[targetKey] = afkInfo;
       }
 
       anyLogged = true;
+      const displayTarget = message.guild.members.cache.get(user.id)?.displayName || user.username;
 
       await message
         .reply({
@@ -309,7 +339,8 @@ async function handleAfkMentionsAndReturn(message, prefix = "?", getGuildData, s
             new EmbedBuilder()
               .setColor(0xfee75c)
               .setDescription(
-                `🌙 **${user.username}** is currently AFK: **${afkInfo.reason}** (\`${awayFor}\` ago)`
+                `💤 **${displayTarget}** is AFK: **${afkInfo.reason}**\n` +
+                `⏱️ Away \`${awayFor}\` • 📬 \`${afkInfo.pings.length}\` ping(s) logged`
               )
           ],
           allowedMentions: { parse: [] }
@@ -317,7 +348,9 @@ async function handleAfkMentionsAndReturn(message, prefix = "?", getGuildData, s
         .catch(() => null);
     }
 
-    if (anyLogged) persistAfk(saveData);
+    if (anyLogged) {
+      persistAfk(message.guild.id, getGuildData, saveData);
+    }
   }
 
   return false;
@@ -327,7 +360,6 @@ function loadAfks(allGuildsData) {
   globalAfkUsers.clear();
   serverAfkUsers.clear();
 
-  // Seed from fallback file first so restarts never lose AFKs
   fallbackStore = loadFallbackStore();
   for (const [userId, entry] of Object.entries(fallbackStore.global || {})) {
     if (entry) globalAfkUsers.set(userId, entry);
@@ -336,7 +368,6 @@ function loadAfks(allGuildsData) {
     if (entry) serverAfkUsers.set(key, entry);
   }
 
-  // Merge guild-data.json on top
   if (allGuildsData && typeof allGuildsData === "object") {
     for (const guildId of Object.keys(allGuildsData)) {
       const afk = allGuildsData[guildId]?.afk;
@@ -357,6 +388,10 @@ function loadAfks(allGuildsData) {
 }
 
 module.exports = {
+  name: "afk",
+  aliases: ["away", "brb"],
+  description: "AFK status with ping logging, jump links, nickname sync, and restart persistence.",
+  execute: handleAfkCommand,
   handleAfkCommand,
   handleAfkMentionsAndReturn,
   loadAfks
