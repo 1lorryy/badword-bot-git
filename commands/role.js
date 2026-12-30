@@ -1,83 +1,187 @@
-const { PermissionFlagsBits } = require('discord.js');
+const { PermissionFlagsBits } = require("discord.js");
 
-async function handleRoleCommand(message, args) {
-    // Check if the user executing the command has permission to manage roles
-    if (!message.member.permissions.has(PermissionFlagsBits.ManageRoles)) {
-        return message.reply({ 
-            content: "❌ You don't have the **Manage Roles** permission to use this command.", 
-            allowedMentions: { repliedUser: false } 
-        });
-    }
+const SNOWFLAKE_RE = /^<?[@&!]?(\d{15,22})>?$/;
 
-    // Check if the bot itself has permission to manage roles
-    if (!message.guild.members.me.permissions.has(PermissionFlagsBits.ManageRoles)) {
-        return message.reply({ 
-            content: "❌ I don't have the **Manage Roles** permission. Please check my role permissions in server settings.", 
-            allowedMentions: { repliedUser: false } 
-        });
-    }
-
-    // Get the mentioned member
-    const targetMember = message.mentions.members.first();
-
-    // Get the role: Check if a role was pinged first, otherwise search by name using the text arguments
-    let roleToToggle = message.mentions.roles.first();
-    
-    if (!roleToToggle && targetMember && args.length > 1) {
-        // Join all arguments after the user mention and strip out the user ping string to get the raw role name
-        const roleQuery = args.slice(1).join(" ").replace(/<@!?\d+>/g, "").trim().toLowerCase();
-        
-        // Search the guild roles by name (case-insensitive) or exact ID match
-        roleToToggle = message.guild.roles.cache.find(role => 
-            role.name.toLowerCase() === roleQuery || role.id === roleQuery
-        );
-    }
-
-    if (!targetMember || !roleToToggle) {
-        return message.reply({ 
-            content: "⚠️ Please mention a user and provide a valid role name or ping.\nUsage: `?role @user Role Name` or `?role @user @role`", 
-            allowedMentions: { repliedUser: false } 
-        });
-    }
-
-    // Prevent modifying roles higher than or equal to the bot's highest role
-    if (roleToToggle.position >= message.guild.members.me.roles.highest.position) {
-        return message.reply({ 
-            content: "❌ I cannot manage this role because it is higher than or equal to my highest role in the role list.", 
-            allowedMentions: { repliedUser: false } 
-        });
-    }
-
-    // Prevent modifying roles higher than or equal to the command executor's role (optional safety check)
-    if (message.member.id !== message.guild.ownerId && roleToToggle.position >= message.member.roles.highest.position) {
-        return message.reply({ 
-            content: "❌ You cannot assign or remove a role that is higher than or equal to your highest role.", 
-            allowedMentions: { repliedUser: false } 
-        });
-    }
-
-    try {
-        // Toggle the role: Remove if they have it, Add if they don't
-        if (targetMember.roles.cache.has(roleToToggle.id)) {
-            await targetMember.roles.remove(roleToToggle);
-            return message.reply({ 
-                content: `✅ Successfully removed the **${roleToToggle.name}** role from ${targetMember}.`, 
-                allowedMentions: { repliedUser: false } 
-            });
-        } else {
-            await targetMember.roles.add(roleToToggle);
-            return message.reply({ 
-                content: `✅ Successfully added the **${roleToToggle.name}** role to ${targetMember}.`, 
-                allowedMentions: { repliedUser: false } 
-            });
-        }
-    } catch (error) {
-        console.error("Error executing role command:", error);
-        return message.reply({ 
-            content: "❌ There was an error trying to modify this role. Please check my permissions.", 
-            allowedMentions: { repliedUser: false } 
-        });
-    }
+function extractSnowflake(input) {
+  if (!input) return null;
+  const match = String(input).trim().match(SNOWFLAKE_RE);
+  return match ? match[1] : null;
 }
 
-module.exports = { handleRoleCommand };
+async function resolveMember(message, rawToken) {
+  if (!rawToken) return message.mentions?.members?.first() || null;
+
+  const mentioned = message.mentions?.members?.first();
+  if (mentioned && extractSnowflake(rawToken) === mentioned.id) {
+    return mentioned;
+  }
+
+  const id = extractSnowflake(rawToken);
+  if (id) {
+    return (
+      message.guild.members.cache.get(id) ||
+      (await message.guild.members.fetch(id).catch(() => null))
+    );
+  }
+
+  if (mentioned) return mentioned;
+
+  const query = String(rawToken).toLowerCase();
+  return (
+    message.guild.members.cache.find(
+      (m) =>
+        m.user.username.toLowerCase() === query ||
+        m.displayName.toLowerCase() === query ||
+        String(m.user.tag || "").toLowerCase() === query
+    ) || null
+  );
+}
+
+async function resolveRole(message, tokens) {
+  const mentioned = message.mentions?.roles?.first();
+  if (mentioned) return mentioned;
+
+  const query = tokens.join(" ").trim();
+  if (!query) return null;
+
+  const id = extractSnowflake(query);
+  if (id) {
+    return (
+      message.guild.roles.cache.get(id) ||
+      (await message.guild.roles.fetch(id).catch(() => null))
+    );
+  }
+
+  const lower = query.toLowerCase();
+  return (
+    message.guild.roles.cache.find((r) => r.name.toLowerCase() === lower) ||
+    message.guild.roles.cache.find((r) => r.name.toLowerCase().includes(lower)) ||
+    null
+  );
+}
+
+async function handleRoleCommand(message, args = [], prefix = "?") {
+  if (!message?.guild || message.author?.bot) return;
+
+  const activePrefix = typeof prefix === "string" && prefix ? prefix : "?";
+  const guild = message.guild;
+  const executor = message.member;
+
+  if (!executor?.permissions?.has(PermissionFlagsBits.ManageRoles)) {
+    return message.reply({
+      content: "❌ You need **Manage Roles** to use this command.",
+      allowedMentions: { parse: [] }
+    });
+  }
+
+  const botMember = guild.members.me || (await guild.members.fetchMe().catch(() => null));
+  if (!botMember?.permissions?.has(PermissionFlagsBits.ManageRoles)) {
+    return message.reply({
+      content: "❌ I need **Manage Roles** in this server to modify roles.",
+      allowedMentions: { parse: [] }
+    });
+  }
+
+  let mode = "toggle";
+  let restArgs = Array.isArray(args) ? [...args] : [];
+  const firstLower = String(restArgs[0] || "").toLowerCase();
+
+  if (["add", "give", "+"].includes(firstLower)) {
+    mode = "add";
+    restArgs = restArgs.slice(1);
+  } else if (["remove", "rm", "take", "-"].includes(firstLower)) {
+    mode = "remove";
+    restArgs = restArgs.slice(1);
+  }
+
+  const targetMember = await resolveMember(message, restArgs[0]);
+  const roleTokens = targetMember ? restArgs.slice(1) : restArgs;
+  const roleToModify = await resolveRole(message, roleTokens);
+
+  if (!targetMember || !roleToModify) {
+    return message.reply({
+      content:
+        `💡 Usage: \`${activePrefix}role [add|remove] <@user|ID> <@role|ID|Name>\``,
+      allowedMentions: { parse: [] }
+    });
+  }
+
+  if (roleToModify.id === guild.id) {
+    return message.reply({
+      content: "❌ You cannot modify `@everyone`.",
+      allowedMentions: { parse: [] }
+    });
+  }
+
+  if (roleToModify.managed) {
+    return message.reply({
+      content: `❌ **${roleToModify.name}** is managed by an integration and can't be assigned manually.`,
+      allowedMentions: { parse: [] }
+    });
+  }
+
+  if (roleToModify.position >= botMember.roles.highest.position) {
+    return message.reply({
+      content: `❌ **${roleToModify.name}** is above or equal to my highest role.`,
+      allowedMentions: { parse: [] }
+    });
+  }
+
+  if (
+    executor.id !== guild.ownerId &&
+    roleToModify.position >= executor.roles.highest.position
+  ) {
+    return message.reply({
+      content: `❌ **${roleToModify.name}** is above or equal to your highest role.`,
+      allowedMentions: { parse: [] }
+    });
+  }
+
+  const hasRole = targetMember.roles.cache.has(roleToModify.id);
+  const action =
+    mode === "add" ? "add" : mode === "remove" ? "remove" : hasRole ? "remove" : "add";
+  const reason = `Role ${action} by ${message.author.tag} (${message.author.id})`;
+
+  try {
+    if (action === "remove") {
+      if (!hasRole) {
+        return message.reply({
+          content: `ℹ️ **${targetMember.user.username}** doesn't have **${roleToModify.name}**.`,
+          allowedMentions: { parse: [] }
+        });
+      }
+      await targetMember.roles.remove(roleToModify, reason);
+      return message.reply({
+        content: `➖ Removed **${roleToModify.name}** from **${targetMember.user.username}**.`,
+        allowedMentions: { parse: [] }
+      });
+    }
+
+    if (hasRole) {
+      return message.reply({
+        content: `ℹ️ **${targetMember.user.username}** already has **${roleToModify.name}**.`,
+        allowedMentions: { parse: [] }
+      });
+    }
+
+    await targetMember.roles.add(roleToModify, reason);
+    return message.reply({
+      content: `➕ Added **${roleToModify.name}** to **${targetMember.user.username}**.`,
+      allowedMentions: { parse: [] }
+    });
+  } catch (error) {
+    console.error("[role] Failed modifying role:", error);
+    return message.reply({
+      content: "❌ Couldn't update that role — check role hierarchy and permissions.",
+      allowedMentions: { parse: [] }
+    });
+  }
+}
+
+module.exports = {
+  name: "role",
+  aliases: ["r", "giverole", "removerole"],
+  description: "Add, remove, or toggle a member's role with hierarchy guards.",
+  handleRoleCommand,
+  execute: handleRoleCommand
+};
