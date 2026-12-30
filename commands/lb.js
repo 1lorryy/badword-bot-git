@@ -1,13 +1,40 @@
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
+const fs = require("fs");
+const path = require("path");
+const {
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ComponentType
+} = require("discord.js");
 
-// 50 DON = 1 fun Robux (0.02 per DON)
-const FUN_ROBUX_PER_DON = 0.02;
-const DON_PER_FUN_ROBUX = 50;
+const VOLUME_DIR = fs.existsSync("/data") ? "/data" : __dirname;
+const CRATES_FALLBACK_FILE =
+  process.env.CRATES_DATA_FILE || path.join(VOLUME_DIR, "crates-fallback.json");
+const DAILY_FALLBACK_FILE =
+  process.env.DAILY_DATA_FILE || path.join(VOLUME_DIR, "daily-fallback.json");
+
+const CURRENCY_NAME = process.env.CURRENCY_NAME || "Coins";
+const CURRENCY_ICON = process.env.CURRENCY_ICON || "🪙";
+const FUN_ROBUX_PER_COIN = Number(process.env.FUN_ROBUX_PER_COIN || 0.02);
+const COINS_PER_FUN_ROBUX = Math.max(1, Math.round(1 / (FUN_ROBUX_PER_COIN || 0.02)));
+
 const TOTAL_INDEX_PETS = 30;
 const TOP_LIMIT = 5;
 const MEDALS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"];
+const EPHEMERAL_FLAG = 64;
 
-function formatDon(amount) {
+function readJsonSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return {};
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function formatCoins(amount) {
   const num = Number(amount);
   if (!Number.isFinite(num) || num === 0) return "0";
   return Number.isInteger(num) ? `${num}` : num.toFixed(2);
@@ -24,10 +51,10 @@ function getRankTag(index) {
   return MEDALS[index] || `**#${index + 1}**`;
 }
 
-function countIndexedPets(data, userId, pets) {
+function countIndexedPets(dexMap, userId, pets) {
   const seen = new Set();
+  const dexEntries = Array.isArray(dexMap?.[userId]) ? dexMap[userId] : [];
 
-  const dexEntries = Array.isArray(data?.petDex?.[userId]) ? data.petDex[userId] : [];
   for (const entry of dexEntries) {
     if (typeof entry === "string" && entry.trim()) {
       seen.add(entry.trim().toLowerCase());
@@ -58,11 +85,46 @@ function getTotalPetWorth(pets) {
 
 function resolvePageFromArgs(args = []) {
   const arg = String(args[0] || "").trim().toLowerCase();
-  if (arg === "1" || arg === "don" || arg === "balance" || arg === "bal") return 0;
-  if (arg === "2" || arg === "rbx" || arg === "robux" || arg === "fun") return 1;
-  if (arg === "3" || arg === "pets" || arg === "worth") return 2;
-  if (arg === "4" || arg === "index" || arg === "dex" || arg === "pokedex") return 3;
+  if (["1", "coins", "coin", "bal", "balance", "wallet"].includes(arg)) return 0;
+  if (["2", "rbx", "robux", "fun"].includes(arg)) return 1;
+  if (["3", "pets", "worth", "bag"].includes(arg)) return 2;
+  if (["4", "index", "dex", "pokedex"].includes(arg)) return 3;
+  if (["5", "power", "overall", "top", "all"].includes(arg)) return 4;
   return 0;
+}
+
+function loadMergedGuildStore(guildId, getGuildData) {
+  const key = String(guildId);
+  const guildDataFn =
+    typeof getGuildData === "function"
+      ? getGuildData
+      : typeof global.getGuildData === "function"
+        ? global.getGuildData
+        : null;
+
+  const base = guildDataFn ? guildDataFn(key) || {} : {};
+  const cratesFallback = readJsonSafe(CRATES_FALLBACK_FILE)[key] || {};
+  const dailyFallback = readJsonSafe(DAILY_FALLBACK_FILE)[key] || {};
+
+  const ecoMap = {
+    ...(dailyFallback.economy || {}),
+    ...(cratesFallback.economy || {}),
+    ...(base.economy || {})
+  };
+  const petsMap = {
+    ...(cratesFallback.pets || {}),
+    ...(base.pets || {})
+  };
+  const dexMap = {
+    ...(cratesFallback.petDex || {}),
+    ...(base.petDex || {})
+  };
+  const dailiesMap = {
+    ...(dailyFallback.dailies || {}),
+    ...(base.dailies || {})
+  };
+
+  return { ecoMap, petsMap, dexMap, dailiesMap };
 }
 
 async function resolveUsernamesFast(guild, client, userIds) {
@@ -70,14 +132,14 @@ async function resolveUsernamesFast(guild, client, userIds) {
   const missingIds = [];
 
   for (const id of userIds) {
-    const cachedMember = guild?.members?.cache?.get(id);
-    if (cachedMember?.user?.username) {
-      nameMap.set(id, cachedMember.user.username);
+    const member = guild?.members?.cache?.get(id);
+    if (member?.user?.username) {
+      nameMap.set(id, member.user.username);
       continue;
     }
-    const cachedUser = client?.users?.cache?.get(id);
-    if (cachedUser?.username) {
-      nameMap.set(id, cachedUser.username);
+    const user = client?.users?.cache?.get(id);
+    if (user?.username) {
+      nameMap.set(id, user.username);
       continue;
     }
     missingIds.push(id);
@@ -95,128 +157,164 @@ async function resolveUsernamesFast(guild, client, userIds) {
         // ignore lookup errors
       }
     };
-
     await Promise.all(missingIds.slice(0, 15).map(fetchOne));
   }
 
   for (const id of userIds) {
-    if (!nameMap.has(id)) {
-      nameMap.set(id, `Player ${id.slice(-4)}`);
-    }
+    if (!nameMap.has(id)) nameMap.set(id, `Player ${id.slice(-4)}`);
   }
 
   return nameMap;
 }
 
-function buildPages(usersData, prefix) {
-  // Page 1: DON Wallet Balance (Top 5)
-  const donSorted = [...usersData]
-    .sort((a, b) => b.balance - a.balance || b.powerScore - a.powerScore)
-    .slice(0, TOP_LIMIT);
-  const topDon = donSorted[0]?.balance ?? 0;
+function buildUsersData(store, nameMap, authorId) {
+  const { ecoMap, petsMap, dexMap, dailiesMap } = store;
+  const allIds = Array.from(
+    new Set([
+      ...Object.keys(ecoMap),
+      ...Object.keys(petsMap),
+      ...Object.keys(dexMap),
+      authorId
+    ])
+  );
 
-  const donLines = donSorted.map((u, i) => {
-    const bar = buildMiniBar(u.balance, topDon);
-    const tag = i === 0 ? "👑" : `-${formatDon(Math.max(0, topDon - u.balance))}`;
-    return `${getRankTag(i)} **${u.username}** • \`${formatDon(u.balance)} DON\`\n${bar} *${tag}*`;
+  return allIds.map((id) => {
+    const eco = ecoMap[id] || {};
+    const pets = Array.isArray(petsMap[id]) ? petsMap[id] : [];
+    const streak = Number(dailiesMap[id]?.streak) || 0;
+
+    const rawBal = Number(eco.balance ?? eco.coins ?? 0);
+    const balance = Number.isFinite(rawBal) ? rawBal : 0;
+    const totalPetWorth = getTotalPetWorth(pets);
+    const indexedPets = countIndexedPets(dexMap, id, pets);
+    const funRobux = Number((balance * FUN_ROBUX_PER_COIN).toFixed(2));
+    const powerScore = Number(
+      (balance + totalPetWorth * 0.5 + indexedPets * 15 + streak * 10).toFixed(2)
+    );
+
+    return {
+      id,
+      username: nameMap.get(id) || `Player ${id.slice(-4)}`,
+      balance,
+      funRobux,
+      totalPetWorth,
+      petCount: pets.length,
+      indexedPets,
+      streak,
+      powerScore
+    };
   });
+}
 
+function getUserRank(sorted, userId) {
+  const idx = sorted.findIndex((u) => u.id === userId);
+  return idx >= 0 ? `#${idx + 1}` : "Unranked";
+}
+
+function buildPages(usersData, prefix, authorId, botName) {
+  const donSorted = [...usersData].sort((a, b) => b.balance - a.balance || b.powerScore - a.powerScore);
+  const topDon = donSorted[0]?.balance ?? 0;
   const page1 = new EmbedBuilder()
-    .setTitle("🏆 Top 5 • DON Wallet")
+    .setTitle(`🏆 Top 5 • ${CURRENCY_NAME} Wallet`)
     .setColor(0x2ecc71)
-    .setDescription(donLines.join("\n\n") || "*No rankings yet.*")
-    .setFooter({ text: `Page 1/4 • ${prefix}lb <don|rbx|pets|index>` })
+    .setDescription(
+      donSorted
+        .slice(0, TOP_LIMIT)
+        .map((u, i) => {
+          const bar = buildMiniBar(u.balance, topDon);
+          const tag = i === 0 ? "👑" : `-${formatCoins(Math.max(0, topDon - u.balance))}`;
+          return `${getRankTag(i)} **${u.username}** • \`${formatCoins(u.balance)} ${CURRENCY_NAME}\`\n${bar} *${tag}*`;
+        })
+        .join("\n\n") || "*No rankings yet.*"
+    )
+    .setFooter({ text: `${botName} • Page 1/5 • You: ${getUserRank(donSorted, authorId)} • ${prefix}lb <coins|rbx|pets|index|power>` })
     .setTimestamp();
 
-  // Page 2: Fun Robux Rate (50 DON = 1 R$, Top 5)
-  const rbxSorted = [...usersData]
-    .sort((a, b) => b.funRobux - a.funRobux || b.balance - a.balance)
-    .slice(0, TOP_LIMIT);
+  const rbxSorted = [...usersData].sort((a, b) => b.funRobux - a.funRobux || b.balance - a.balance);
   const topRbx = rbxSorted[0]?.funRobux ?? 0;
-
-  const rbxLines = rbxSorted.map((u, i) => {
-    const bar = buildMiniBar(u.funRobux, topRbx);
-    const tag = i === 0 ? "👑" : `-${Math.max(0, topRbx - u.funRobux).toFixed(2)} R$`;
-    return `${getRankTag(i)} **${u.username}** • \`${u.funRobux.toFixed(2)} R$\`\n${bar} *${tag}*`;
-  });
-
   const page2 = new EmbedBuilder()
-    .setTitle("💎 Top 5 • Fun Robux")
+    .setTitle("💎 Top 5 • Fun Robux Ref")
     .setColor(0x5865f2)
     .setDescription(
-      `*Fun rate: \`${DON_PER_FUN_ROBUX} DON = 1 R$\`*\n\n` +
-        (rbxLines.join("\n\n") || "*No rankings yet.*")
+      `*Fun rate: \`${COINS_PER_FUN_ROBUX} ${CURRENCY_NAME} = 1 R$\`*\n\n` +
+        (rbxSorted
+          .slice(0, TOP_LIMIT)
+          .map((u, i) => {
+            const bar = buildMiniBar(u.funRobux, topRbx);
+            const tag = i === 0 ? "👑" : `-${Math.max(0, topRbx - u.funRobux).toFixed(2)} R$`;
+            return `${getRankTag(i)} **${u.username}** • \`${u.funRobux.toFixed(2)} R$\`\n${bar} *${tag}*`;
+          })
+          .join("\n\n") || "*No rankings yet.*")
     )
-    .setFooter({ text: `Page 2/4 • Event/fun exchange reference` })
+    .setFooter({ text: `${botName} • Page 2/5 • You: ${getUserRank(rbxSorted, authorId)}` })
     .setTimestamp();
 
-  // Page 3: Total Pet Worth (Top 5)
-  const worthSorted = [...usersData]
-    .sort((a, b) => b.totalPetWorth - a.totalPetWorth || b.indexedPets - a.indexedPets)
-    .slice(0, TOP_LIMIT);
+  const worthSorted = [...usersData].sort((a, b) => b.totalPetWorth - a.totalPetWorth || b.indexedPets - a.indexedPets);
   const topWorth = worthSorted[0]?.totalPetWorth ?? 0;
-
-  const worthLines = worthSorted.map((u, i) => {
-    const bar = buildMiniBar(u.totalPetWorth, topWorth);
-    return `${getRankTag(i)} **${u.username}** • \`${formatDon(u.totalPetWorth)} DON\` *(${u.petCount} pets)*\n${bar}`;
-  });
-
   const page3 = new EmbedBuilder()
     .setTitle("🐾 Top 5 • Pet Worth")
     .setColor(0xf1c40f)
-    .setDescription(worthLines.join("\n\n") || "*No pets ranked yet.*")
-    .setFooter({ text: `Page 3/4 • Bag value • ${prefix}pets` })
+    .setDescription(
+      worthSorted
+        .slice(0, TOP_LIMIT)
+        .map((u, i) => {
+          const bar = buildMiniBar(u.totalPetWorth, topWorth);
+          return `${getRankTag(i)} **${u.username}** • \`${formatCoins(u.totalPetWorth)} ${CURRENCY_NAME}\` *(${u.petCount} pets)*\n${bar}`;
+        })
+        .join("\n\n") || "*No pets ranked yet.*"
+    )
+    .setFooter({ text: `${botName} • Page 3/5 • You: ${getUserRank(worthSorted, authorId)}` })
     .setTimestamp();
 
-  // Page 4: Permanent Pet Index Mastery (Top 5)
-  const indexSorted = [...usersData]
-    .sort(
-      (a, b) =>
-        b.indexedPets - a.indexedPets ||
-        b.totalPetWorth - a.totalPetWorth ||
-        b.balance - a.balance
-    )
-    .slice(0, TOP_LIMIT);
-
-  const indexLines = indexSorted.map((u, i) => {
-    const pct = Math.min(100, Math.round((u.indexedPets / TOTAL_INDEX_PETS) * 100));
-    const bar = buildMiniBar(u.indexedPets, TOTAL_INDEX_PETS);
-    return `${getRankTag(i)} **${u.username}** • \`${u.indexedPets}/${TOTAL_INDEX_PETS}\` (**${pct}%**)\n${bar}`;
-  });
-
+  const indexSorted = [...usersData].sort((a, b) => b.indexedPets - a.indexedPets || b.totalPetWorth - a.totalPetWorth);
   const page4 = new EmbedBuilder()
     .setTitle("📖 Top 5 • Index Mastery")
     .setColor(0x9b59b6)
-    .setDescription(indexLines.join("\n\n") || "*No discoveries yet.*")
-    .setFooter({ text: `Page 4/4 • Permanent dex • ${prefix}index` })
+    .setDescription(
+      indexSorted
+        .slice(0, TOP_LIMIT)
+        .map((u, i) => {
+          const pct = Math.min(100, Math.round((u.indexedPets / TOTAL_INDEX_PETS) * 100));
+          const bar = buildMiniBar(u.indexedPets, TOTAL_INDEX_PETS);
+          return `${getRankTag(i)} **${u.username}** • \`${u.indexedPets}/${TOTAL_INDEX_PETS}\` (**${pct}%**)\n${bar}`;
+        })
+        .join("\n\n") || "*No discoveries yet.*"
+    )
+    .setFooter({ text: `${botName} • Page 4/5 • You: ${getUserRank(indexSorted, authorId)}` })
     .setTimestamp();
 
-  return [page1, page2, page3, page4];
+  const powerSorted = [...usersData].sort((a, b) => b.powerScore - a.powerScore);
+  const topPower = powerSorted[0]?.powerScore ?? 0;
+  const page5 = new EmbedBuilder()
+    .setTitle("⚡ Top 5 • Overall Power")
+    .setColor(0xe67e22)
+    .setDescription(
+      powerSorted
+        .slice(0, TOP_LIMIT)
+        .map((u, i) => {
+          const bar = buildMiniBar(u.powerScore, topPower);
+          return `${getRankTag(i)} **${u.username}** • \`${formatCoins(u.powerScore)} PWR\` *(🔥 ${u.streak}d)*\n${bar}`;
+        })
+        .join("\n\n") || "*No power scores yet.*"
+    )
+    .setFooter({ text: `${botName} • Page 5/5 • You: ${getUserRank(powerSorted, authorId)}` })
+    .setTimestamp();
+
+  return [page1, page2, page3, page4, page5];
 }
 
-function getRow(pageIndex) {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId("lb_p1")
-      .setLabel("DON")
-      .setStyle(pageIndex === 0 ? ButtonStyle.Success : ButtonStyle.Secondary)
-      .setDisabled(pageIndex === 0),
-    new ButtonBuilder()
-      .setCustomId("lb_p2")
-      .setLabel("Fun R$")
-      .setStyle(pageIndex === 1 ? ButtonStyle.Success : ButtonStyle.Secondary)
-      .setDisabled(pageIndex === 1),
-    new ButtonBuilder()
-      .setCustomId("lb_p3")
-      .setLabel("Pet Worth")
-      .setStyle(pageIndex === 2 ? ButtonStyle.Success : ButtonStyle.Secondary)
-      .setDisabled(pageIndex === 2),
-    new ButtonBuilder()
-      .setCustomId("lb_p4")
-      .setLabel("Index")
-      .setStyle(pageIndex === 3 ? ButtonStyle.Success : ButtonStyle.Secondary)
-      .setDisabled(pageIndex === 3)
+function getRows(pageIndex, disabled = false) {
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("lb_p1").setLabel(`${CURRENCY_ICON} ${CURRENCY_NAME}`).setStyle(pageIndex === 0 ? ButtonStyle.Success : ButtonStyle.Secondary).setDisabled(disabled || pageIndex === 0),
+    new ButtonBuilder().setCustomId("lb_p2").setLabel("💎 Fun R$").setStyle(pageIndex === 1 ? ButtonStyle.Success : ButtonStyle.Secondary).setDisabled(disabled || pageIndex === 1),
+    new ButtonBuilder().setCustomId("lb_p3").setLabel("🐾 Pets").setStyle(pageIndex === 2 ? ButtonStyle.Success : ButtonStyle.Secondary).setDisabled(disabled || pageIndex === 2),
+    new ButtonBuilder().setCustomId("lb_p4").setLabel("📖 Index").setStyle(pageIndex === 3 ? ButtonStyle.Success : ButtonStyle.Secondary).setDisabled(disabled || pageIndex === 3)
   );
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("lb_p5").setLabel("⚡ Power").setStyle(pageIndex === 4 ? ButtonStyle.Success : ButtonStyle.Secondary).setDisabled(disabled || pageIndex === 4),
+    new ButtonBuilder().setCustomId("lb_refresh").setLabel("🔄 Refresh").setStyle(ButtonStyle.Primary).setDisabled(disabled)
+  );
+  return [row1, row2];
 }
 
 async function execute(message, args = [], prefix = "?", getGuildData) {
@@ -225,78 +323,58 @@ async function execute(message, args = [], prefix = "?", getGuildData) {
       return message?.reply?.("❌ Use this command inside a server.");
     }
 
-    const guildDataFn =
-      typeof getGuildData === "function"
-        ? getGuildData
-        : typeof global.getGuildData === "function"
-          ? global.getGuildData
-          : null;
-
-    const data = guildDataFn ? guildDataFn(message.guild.id) || {} : {};
-
-    const ecoMap = data.economy && typeof data.economy === "object" ? data.economy : {};
-    const petsMap = data.pets && typeof data.pets === "object" ? data.pets : {};
-    const dexMap = data.petDex && typeof data.petDex === "object" ? data.petDex : {};
-
-    const allIds = Array.from(
-      new Set([
-        ...Object.keys(ecoMap),
-        ...Object.keys(petsMap),
-        ...Object.keys(dexMap),
-        message.author.id
-      ])
-    );
-
-    const nameMap = await resolveUsernamesFast(message.guild, message.client, allIds);
-
-    const usersData = allIds.map((id) => {
-      const eco = ecoMap[id] || {};
-      const pets = Array.isArray(petsMap[id]) ? petsMap[id] : [];
-
-      const rawBal = Number(eco.balance);
-      const balance = Number.isFinite(rawBal) ? rawBal : 0;
-      const totalPetWorth = getTotalPetWorth(pets);
-      const indexedPets = countIndexedPets({ petDex: dexMap }, id, pets);
-      const funRobux = Number((balance * FUN_ROBUX_PER_DON).toFixed(2));
-      const powerScore = Number((balance + totalPetWorth * 0.5 + indexedPets * 15).toFixed(2));
-
-      return {
-        id,
-        username: nameMap.get(id) || `Player ${id.slice(-4)}`,
-        balance,
-        funRobux,
-        totalPetWorth,
-        petCount: pets.length,
-        indexedPets,
-        powerScore
-      };
-    });
-
-    const pages = buildPages(usersData, prefix || "?");
+    const botName = message.client?.user?.username || "Bot";
+    const activePrefix = typeof prefix === "string" && prefix ? prefix : "?";
     let currentPage = resolvePageFromArgs(args);
+
+    const renderBoard = async () => {
+      const store = loadMergedGuildStore(message.guild.id, getGuildData);
+      const ids = Array.from(
+        new Set([
+          ...Object.keys(store.ecoMap),
+          ...Object.keys(store.petsMap),
+          ...Object.keys(store.dexMap),
+          message.author.id
+        ])
+      );
+      const nameMap = await resolveUsernamesFast(message.guild, message.client, ids);
+      const usersData = buildUsersData(store, nameMap, message.author.id);
+      return buildPages(usersData, activePrefix, message.author.id, botName);
+    };
+
+    let pages = await renderBoard();
 
     const lbMsg = await message.reply({
       embeds: [pages[currentPage]],
-      components: [getRow(currentPage)],
+      components: getRows(currentPage, false),
       allowedMentions: { users: [] }
     });
 
     const collector = lbMsg.createMessageComponentCollector({
-      filter: (i) => i.user.id === message.author.id,
-      time: 120000
+      componentType: ComponentType.Button,
+      time: 120_000
     });
 
     collector.on("collect", async (i) => {
+      if (i.user.id !== message.author.id) {
+        return i.reply({
+          content: `❌ Run \`${activePrefix}lb\` to open your own leaderboard controls.`,
+          flags: EPHEMERAL_FLAG
+        });
+      }
+
       try {
         if (i.customId === "lb_p1") currentPage = 0;
         else if (i.customId === "lb_p2") currentPage = 1;
         else if (i.customId === "lb_p3") currentPage = 2;
         else if (i.customId === "lb_p4") currentPage = 3;
+        else if (i.customId === "lb_p5") currentPage = 4;
+        else if (i.customId === "lb_refresh") pages = await renderBoard();
         else return;
 
         await i.update({
           embeds: [pages[currentPage]],
-          components: [getRow(currentPage)],
+          components: getRows(currentPage, false),
           allowedMentions: { users: [] }
         });
       } catch {
@@ -305,7 +383,7 @@ async function execute(message, args = [], prefix = "?", getGuildData) {
     });
 
     collector.on("end", () => {
-      lbMsg.edit({ components: [] }).catch(() => null);
+      lbMsg.edit({ components: getRows(currentPage, true) }).catch(() => null);
     });
 
     return lbMsg;
@@ -315,4 +393,9 @@ async function execute(message, args = [], prefix = "?", getGuildData) {
   }
 }
 
-module.exports = { execute };
+module.exports = {
+  name: "lb",
+  aliases: ["leaderboard", "top", "baltop"],
+  description: "Multi-page server leaderboard with live refresh and neutral currency.",
+  execute
+};
