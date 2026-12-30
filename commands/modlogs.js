@@ -1,322 +1,413 @@
-const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType } = require("discord.js");
+const {
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ComponentType,
+  MessageFlags
+} = require("discord.js");
 const fs = require("fs");
 const path = require("path");
 
-function loadMergedData() {
-  const merged = { warnings: {}, cases: [], modStats: {} };
-  const possibleFiles = ["data.json", "moderation-data.json"];
+const VOLUME_DIR = fs.existsSync("/data") ? "/data" : path.join(__dirname, "..");
+const CASE_ARRAYS = ["cases", "actions", "modlogs", "history", "mutes", "bans", "kicks"];
 
-  for (const file of possibleFiles) {
-    try {
-      const filePath = path.join(__dirname, "..", file);
-      if (fs.existsSync(filePath)) {
-        const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+function readJsonSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
-        const extractData = (obj) => {
-          if (!obj || typeof obj !== "object") return;
+function getCandidateFiles() {
+  const modFile = process.env.MOD_DATA_FILE || path.join(VOLUME_DIR, "moderation-data.json");
+  const candidates = [
+    modFile,
+    `${modFile}.bak`,
+    path.join(VOLUME_DIR, "data.json"),
+    path.join(__dirname, "..", "moderation-data.json"),
+    path.join(__dirname, "..", "data.json")
+  ];
+  return Array.from(new Set(candidates));
+}
 
-          // Merge warning arrays
-          if (obj.warnings && typeof obj.warnings === "object") {
-            for (const uId in obj.warnings) {
-              if (Array.isArray(obj.warnings[uId])) {
-                merged.warnings[uId] = (merged.warnings[uId] || []).concat(obj.warnings[uId]);
-              }
-            }
-          }
+function extractGuildBucket(obj, guildId, targetBucket) {
+  if (!obj || typeof obj !== "object") return;
 
-          // Merge modStats counters
-          if (obj.modStats && typeof obj.modStats === "object") {
-            Object.assign(merged.modStats, obj.modStats);
-          }
-
-          // Collect all case arrays
-          ["cases", "actions", "modlogs", "history", "mutes", "bans", "kicks"].forEach(key => {
-            if (Array.isArray(obj[key])) {
-              merged.cases.push(...obj[key]);
-            }
-          });
-        };
-
-        extractData(raw);
-        for (const key in raw) {
-          if (raw[key] && typeof raw[key] === "object") {
-            extractData(raw[key]);
-          }
-        }
+  if (obj.warnings && typeof obj.warnings === "object") {
+    for (const [uId, list] of Object.entries(obj.warnings)) {
+      if (Array.isArray(list)) {
+        targetBucket.warnings[uId] = (targetBucket.warnings[uId] || []).concat(list);
       }
-    } catch (err) {
-      // Ignore file reading errors
     }
   }
-  return merged;
+
+  if (obj.modStats && typeof obj.modStats === "object") {
+    for (const [uId, stats] of Object.entries(obj.modStats)) {
+      if (!stats || typeof stats !== "object") continue;
+      const cur = targetBucket.modStats[uId] || { warns: 0, mutes: 0, kicks: 0, bans: 0 };
+      targetBucket.modStats[uId] = {
+        warns: Math.max(cur.warns || 0, Number(stats.warns) || 0),
+        mutes: Math.max(cur.mutes || 0, Number(stats.mutes) || 0),
+        kicks: Math.max(cur.kicks || 0, Number(stats.kicks) || 0),
+        bans: Math.max(cur.bans || 0, Number(stats.bans) || 0)
+      };
+    }
+  }
+
+  for (const key of CASE_ARRAYS) {
+    if (Array.isArray(obj[key])) {
+      targetBucket.cases.push(...obj[key]);
+    }
+  }
+}
+
+function loadGuildModData(guildId, getGuildData) {
+  const key = String(guildId);
+  const bucket = { warnings: {}, cases: [], modStats: {} };
+
+  for (const filePath of getCandidateFiles()) {
+    const raw = readJsonSafe(filePath);
+    if (!raw) continue;
+
+    // Guild-keyed store (e.g. moderation-data.json)
+    if (raw[key] && typeof raw[key] === "object") {
+      extractGuildBucket(raw[key], key, bucket);
+    } else if (!raw.guilds && !Object.keys(raw).some((k) => /^\d{15,22}$/.test(k))) {
+      // Single-guild legacy file fallback
+      extractGuildBucket(raw, key, bucket);
+    }
+  }
+
+  if (typeof getGuildData === "function") {
+    try {
+      const runtimeData = getGuildData(key);
+      if (runtimeData && typeof runtimeData === "object") {
+        extractGuildBucket(runtimeData, key, bucket);
+      }
+    } catch {
+      // Ignore runtime store read errors
+    }
+  }
+
+  return bucket;
 }
 
 function getModId(item) {
   return String(
-    item.mod ||
-    item.moderatorId ||
-    item.moderator ||
-    item.executorId ||
-    item.executor ||
-    item.staffId ||
-    item.staff ||
-    item.authorId ||
-    item.author ||
+    item?.mod ||
+    item?.moderatorId ||
+    item?.moderator ||
+    item?.executorId ||
+    item?.executor ||
+    item?.staffId ||
+    item?.staff ||
+    item?.authorId ||
+    item?.author ||
     ""
   );
 }
 
 function getTargetId(item) {
-  return String(
-    item.userId ||
-    item.targetId ||
-    item.user ||
-    item.target ||
-    ""
+  return String(item?.userId || item?.targetId || item?.user || item?.target || "");
+}
+
+function normalizeDate(item) {
+  return item?.createdAt || item?.date || item?.timestamp || null;
+}
+
+async function findMember(message, args = []) {
+  if (!args.length) return message.member;
+
+  const mention = message.mentions?.members?.first();
+  if (mention) return mention;
+
+  const input = args
+    .filter((a) => !["all", "received", "issued"].includes(String(a).toLowerCase()))
+    .join(" ")
+    .trim();
+
+  if (!input) return message.member;
+
+  const cleanId = input.replace(/[<@!>]/g, "");
+  if (/^\d{15,22}$/.test(cleanId)) {
+    const cached = message.guild.members.cache.get(cleanId);
+    if (cached) return cached;
+    const fetched = await message.guild.members.fetch(cleanId).catch(() => null);
+    if (fetched) return fetched;
+  }
+
+  const search = input.toLowerCase();
+  return (
+    message.guild.members.cache.find(
+      (m) =>
+        m.user.username.toLowerCase() === search ||
+        m.displayName.toLowerCase() === search ||
+        String(m.user.tag || "").toLowerCase() === search
+    ) || null
   );
 }
 
-async function findMember(message, args) {
-  if (!args.length) return message.member;
-  
-  const mention = message.mentions.members.first();
-  if (mention) return mention;
-
-  const input = args.join(" ").trim();
-  const byId = await message.guild.members.fetch(input).catch(() => null);
-  if (byId) return byId;
-
-  const search = input.toLowerCase();
-  return message.guild.members.cache.find(m =>
-    m.user.username.toLowerCase() === search ||
-    m.displayName.toLowerCase() === search ||
-    m.user.tag.toLowerCase() === search
-  ) || null;
+function resolveInitialFilter(args = []) {
+  const lowered = args.map((a) => String(a).toLowerCase());
+  if (lowered.includes("received")) return "RECEIVED";
+  if (lowered.includes("issued")) return "ISSUED";
+  return "ALL";
 }
 
-async function handleModLogsCommand(message, args, prefix, getGuildData) {
-  const target = await findMember(message, args);
-  if (!target) {
-    return message.reply(`💡 **Usage:** \`${prefix}modlogs [@user / ID / username]\``);
-  }
+function buildRecords(guildData, targetId) {
+  const records = [];
+  const seen = new Set();
 
-  const fileData = loadMergedData();
+  const pushRecord = (rec) => {
+    const key = `${rec.kind}|${rec.id}|${rec.type}|${rec.targetId || targetId}|${rec.date || ""}|${rec.reason}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    records.push(rec);
+  };
 
-  if (typeof getGuildData === "function") {
-    const runtimeData = getGuildData(message.guild.id) || {};
-    if (runtimeData.warnings) {
-      for (const uId in runtimeData.warnings) {
-        if (Array.isArray(runtimeData.warnings[uId])) {
-          fileData.warnings[uId] = (fileData.warnings[uId] || []).concat(runtimeData.warnings[uId]);
-        }
-      }
-    }
-    if (runtimeData.modStats) {
-      Object.assign(fileData.modStats, runtimeData.modStats);
-    }
-    ["cases", "actions", "modlogs", "history", "mutes", "bans", "kicks"].forEach(key => {
-      if (Array.isArray(runtimeData[key])) {
-        fileData.cases.push(...runtimeData[key]);
-      }
+  // Received warnings
+  const userWarns = Array.isArray(guildData.warnings?.[targetId]) ? guildData.warnings[targetId] : [];
+  for (const w of userWarns) {
+    pushRecord({
+      kind: "RECEIVED",
+      id: w?.id ?? "N/A",
+      type: String(w?.type || "WARN").toUpperCase(),
+      active: w?.active !== false,
+      reason: w?.reason || "No reason provided",
+      mod: getModId(w) || "Unknown",
+      date: normalizeDate(w)
     });
   }
 
-  // Get raw counts from modStats object
-  const rawModStats = fileData.modStats[target.id] || { warns: 0, mutes: 0, kicks: 0, bans: 0 };
-  const totalModStatsCount = (rawModStats.warns || 0) + (rawModStats.mutes || 0) + (rawModStats.kicks || 0) + (rawModStats.bans || 0);
-
-  const allRecords = [];
-  const seenCaseKeys = new Set();
-
-  // 1. Infractions Received
-  const userWarns = fileData.warnings[target.id] || [];
-  userWarns.forEach(w => {
-    const key = `rec_warn_${w.id || w.date || Math.random()}`;
-    if (!seenCaseKeys.has(key)) {
-      seenCaseKeys.add(key);
-      allRecords.push({
+  // Received cases
+  for (const c of guildData.cases || []) {
+    if (getTargetId(c) === targetId) {
+      pushRecord({
         kind: "RECEIVED",
-        id: w.id || "N/A",
-        type: (w.type || "WARN").toUpperCase(),
-        reason: w.reason || "No reason provided",
-        mod: getModId(w) || "Unknown",
-        date: w.date || w.createdAt
-      });
-    }
-  });
-
-  fileData.cases.forEach(c => {
-    if (getTargetId(c) === target.id) {
-      const key = `rec_case_${c.id || c.createdAt || Math.random()}`;
-      if (!seenCaseKeys.has(key)) {
-        seenCaseKeys.add(key);
-        allRecords.push({
-          kind: "RECEIVED",
-          id: c.id || "N/A",
-          type: (c.type || "ACTION").toUpperCase(),
-          reason: c.reason || "No reason provided",
-          mod: getModId(c) || "Unknown",
-          date: c.createdAt || c.date
-        });
-      }
-    }
-  });
-
-  // 2. Actions Executed as Staff
-  for (const uId in fileData.warnings) {
-    const warnsList = fileData.warnings[uId];
-    if (Array.isArray(warnsList)) {
-      warnsList.forEach(w => {
-        if (getModId(w) === target.id) {
-          const key = `iss_warn_${w.id || w.date || Math.random()}`;
-          if (!seenCaseKeys.has(key)) {
-            seenCaseKeys.add(key);
-            allRecords.push({
-              kind: "ISSUED",
-              id: w.id || "N/A",
-              type: (w.type || "WARN").toUpperCase(),
-              targetId: uId,
-              reason: w.reason || "No reason provided",
-              date: w.date || w.createdAt
-            });
-          }
-        }
+        id: c?.id ?? "N/A",
+        type: String(c?.type || "ACTION").toUpperCase(),
+        active: c?.active !== false,
+        reason: c?.reason || "No reason provided",
+        mod: getModId(c) || "Unknown",
+        date: normalizeDate(c)
       });
     }
   }
 
-  fileData.cases.forEach(c => {
-    if (getModId(c) === target.id) {
-      const key = `iss_case_${c.id || c.createdAt || Math.random()}`;
-      if (!seenCaseKeys.has(key)) {
-        seenCaseKeys.add(key);
-        allRecords.push({
+  // Issued warnings
+  for (const [uId, list] of Object.entries(guildData.warnings || {})) {
+    if (!Array.isArray(list)) continue;
+    for (const w of list) {
+      if (getModId(w) === targetId) {
+        pushRecord({
           kind: "ISSUED",
-          id: c.id || "N/A",
-          type: (c.type || "ACTION").toUpperCase(),
-          targetId: getTargetId(c),
-          reason: c.reason || "No reason provided",
-          date: c.createdAt || c.date
+          id: w?.id ?? "N/A",
+          type: String(w?.type || "WARN").toUpperCase(),
+          active: w?.active !== false,
+          targetId: uId,
+          reason: w?.reason || "No reason provided",
+          date: normalizeDate(w)
         });
       }
     }
-  });
+  }
 
-  const receivedCount = allRecords.filter(r => r.kind === "RECEIVED").length;
-  const loggedIssuedCount = allRecords.filter(r => r.kind === "ISSUED").length;
-  
-  // Use modStats total if higher than logged cases
-  const totalIssuedDisplay = Math.max(loggedIssuedCount, totalModStatsCount);
+  // Issued cases
+  for (const c of guildData.cases || []) {
+    if (getModId(c) === targetId) {
+      pushRecord({
+        kind: "ISSUED",
+        id: c?.id ?? "N/A",
+        type: String(c?.type || "ACTION").toUpperCase(),
+        active: c?.active !== false,
+        targetId: getTargetId(c),
+        reason: c?.reason || "No reason provided",
+        date: normalizeDate(c)
+      });
+    }
+  }
 
-  if (allRecords.length === 0 && totalIssuedDisplay === 0) {
+  records.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+  return records;
+}
+
+async function handleModLogsCommand(message, args = [], prefix = "?", getGuildData) {
+  if (!message?.guild) return;
+
+  const botName = message.client?.user?.username || "Bot";
+  const activePrefix = typeof prefix === "string" && prefix ? prefix : "?";
+  const target = await findMember(message, args);
+
+  if (!target) {
+    return message.reply(`💡 Usage: \`${activePrefix}modlogs [@user / ID / username] [all|received|issued]\``);
+  }
+
+  const guildData = loadGuildModData(message.guild.id, getGuildData);
+  const stats = guildData.modStats?.[target.id] || { warns: 0, mutes: 0, kicks: 0, bans: 0 };
+  const statsTotal =
+    (Number(stats.warns) || 0) +
+    (Number(stats.mutes) || 0) +
+    (Number(stats.kicks) || 0) +
+    (Number(stats.bans) || 0);
+
+  const allRecords = buildRecords(guildData, target.id);
+  const receivedCount = allRecords.filter((r) => r.kind === "RECEIVED").length;
+  const issuedLoggedCount = allRecords.filter((r) => r.kind === "ISSUED").length;
+  const issuedDisplay = Math.max(issuedLoggedCount, statsTotal);
+
+  if (allRecords.length === 0 && issuedDisplay === 0) {
     const cleanEmbed = new EmbedBuilder()
-      .setColor("#57F287")
+      .setColor(0x57f287)
       .setTitle(`🛡️ Modlogs • ${target.user.tag}`)
-      .setDescription("✅ **Clean Record!** No infractions received or moderation actions issued by this user.")
-      .setThumbnail(target.user.displayAvatarURL({ forceStatic: false }))
-      .setFooter({ text: `ID: ${target.id} • Donquixote Store` })
+      .setDescription("✅ Clean record — no infractions received or actions logged.")
+      .setThumbnail(target.user.displayAvatarURL({ size: 256 }))
+      .setFooter({ text: `${botName} • ID: ${target.id}` })
       .setTimestamp();
 
     return message.reply({ embeds: [cleanEmbed] });
   }
 
-  allRecords.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
-
-  const ITEMS_PER_PAGE = 4;
-  const totalPages = Math.max(1, Math.ceil(allRecords.length / ITEMS_PER_PAGE));
+  let filterMode = resolveInitialFilter(args);
   let currentPage = 0;
+  const ITEMS_PER_PAGE = 4;
 
-  const buildEmbed = (page) => {
-    const start = page * ITEMS_PER_PAGE;
-    const pageItems = allRecords.slice(start, start + ITEMS_PER_PAGE);
-
-    let formattedList = pageItems.map(item => {
-      const ts = item.date ? Math.floor(new Date(item.date).getTime() / 1000) : null;
-      const timeStr = ts ? `<t:${ts}:R>` : "Recently";
-
-      if (item.kind === "RECEIVED") {
-        return `📥 **Case #${item.id}** [${item.type}]\n└ **Reason:** ${item.reason}\n└ **Mod:** <@${item.mod}>\n└ **Date:** ${timeStr}`;
-      } else {
-        return `🛠️ **Case #${item.id}** [${item.type}]\n└ **Target:** <@${item.targetId}>\n└ **Reason:** ${item.reason}\n└ **Date:** ${timeStr}`;
-      }
-    }).join("\n\n");
-
-    if (!formattedList) {
-      formattedList = "_No detailed case logs available for older counter stats._";
-    }
-
-    const breakdownStr = totalModStatsCount > 0 
-      ? `\n└ **Stats Breakdown:** \`${rawModStats.warns || 0}\` Warns • \`${rawModStats.mutes || 0}\` Mutes • \`${rawModStats.kicks || 0}\` Kicks • \`${rawModStats.bans || 0}\` Bans`
-      : "";
-
-    return new EmbedBuilder()
-      .setColor("#5865F2")
-      .setAuthor({ name: `Moderation History: ${target.user.tag}`, iconURL: target.user.displayAvatarURL() })
-      .setThumbnail(target.user.displayAvatarURL({ forceStatic: false }))
-      .setDescription(`**Summary:** Received \`${receivedCount}\` infraction(s) • Issued \`${totalIssuedDisplay}\` action(s)${breakdownStr}\n\n${formattedList}`)
-      .setFooter({ text: `Target ID: ${target.id} • Page ${page + 1} of ${totalPages} • Donquixote Store` })
-      .setTimestamp();
+  const getFiltered = () => {
+    if (filterMode === "RECEIVED") return allRecords.filter((r) => r.kind === "RECEIVED");
+    if (filterMode === "ISSUED") return allRecords.filter((r) => r.kind === "ISSUED");
+    return allRecords;
   };
 
-  const buildButtons = (page) => {
-    return new ActionRowBuilder().addComponents(
+  const buildEmbed = () => {
+    const list = getFiltered();
+    const totalPages = Math.max(1, Math.ceil(list.length / ITEMS_PER_PAGE));
+    currentPage = Math.min(currentPage, totalPages - 1);
+
+    const slice = list.slice(currentPage * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE + ITEMS_PER_PAGE);
+    const formatted = slice.length
+      ? slice
+          .map((item) => {
+            const ts = item.date ? Math.floor(new Date(item.date).getTime() / 1000) : null;
+            const timeStr = ts ? `<t:${ts}:R>` : "Unknown";
+            const status = item.active ? "" : " · *archived*";
+            if (item.kind === "RECEIVED") {
+              return `📥 **#${item.id}** \`[${item.type}${status}]\` • ${timeStr}\n└ **Reason:** ${item.reason}\n└ **Mod:** <@${item.mod}>`;
+            }
+            return `🛠️ **#${item.id}** \`[${item.type}${status}]\` • ${timeStr}\n└ **Target:** <@${item.targetId}>\n└ **Reason:** ${item.reason}`;
+          })
+          .join("\n\n")
+      : "_No detailed case entries for this filter._";
+
+    const breakdown =
+      statsTotal > 0
+        ? `\n└ **Stats:** \`${stats.warns || 0}\` Warns · \`${stats.mutes || 0}\` Mutes · \`${stats.kicks || 0}\` Kicks · \`${stats.bans || 0}\` Bans`
+        : "";
+
+    return {
+      totalPages,
+      embed: new EmbedBuilder()
+        .setColor(0x5865f2)
+        .setAuthor({ name: `${target.user.tag} • Modlogs (${filterMode})`, iconURL: target.user.displayAvatarURL() })
+        .setThumbnail(target.user.displayAvatarURL({ size: 256 }))
+        .setDescription(
+          `**Received:** \`${receivedCount}\` · **Issued:** \`${issuedDisplay}\`${breakdown}\n\n${formatted}`
+        )
+        .setFooter({ text: `${botName} • Page ${currentPage + 1}/${totalPages} • ID: ${target.id}` })
+        .setTimestamp()
+    };
+  };
+
+  const buildRows = (totalPages, disabled = false) => {
+    const navRow = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setCustomId("modlogs_prev")
-        .setLabel("◀ Previous")
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(page === 0),
-      new ButtonBuilder()
-        .setCustomId("modlogs_page")
-        .setLabel(`${page + 1} / ${totalPages}`)
+        .setCustomId("ml_prev")
+        .setLabel("◀ Prev")
         .setStyle(ButtonStyle.Secondary)
-        .setDisabled(true),
+        .setDisabled(disabled || currentPage === 0),
       new ButtonBuilder()
-        .setCustomId("modlogs_next")
+        .setCustomId("ml_next")
         .setLabel("Next ▶")
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(page === totalPages - 1)
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(disabled || currentPage >= totalPages - 1)
     );
+
+    const filterRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId("ml_all")
+        .setLabel("All")
+        .setStyle(filterMode === "ALL" ? ButtonStyle.Primary : ButtonStyle.Secondary)
+        .setDisabled(disabled || filterMode === "ALL"),
+      new ButtonBuilder()
+        .setCustomId("ml_rec")
+        .setLabel("Received")
+        .setStyle(filterMode === "RECEIVED" ? ButtonStyle.Primary : ButtonStyle.Secondary)
+        .setDisabled(disabled || filterMode === "RECEIVED"),
+      new ButtonBuilder()
+        .setCustomId("ml_iss")
+        .setLabel("Issued")
+        .setStyle(filterMode === "ISSUED" ? ButtonStyle.Primary : ButtonStyle.Secondary)
+        .setDisabled(disabled || filterMode === "ISSUED")
+    );
+
+    return [navRow, filterRow];
   };
 
+  const initial = buildEmbed();
   const replyMsg = await message.reply({
-    embeds: [buildEmbed(currentPage)],
-    components: totalPages > 1 ? [buildButtons(currentPage)] : []
+    embeds: [initial.embed],
+    components: buildRows(initial.totalPages, false)
   });
-
-  if (totalPages <= 1) return;
 
   const collector = replyMsg.createMessageComponentCollector({
     componentType: ComponentType.Button,
-    time: 120000
+    time: 120_000
   });
 
   collector.on("collect", async (interaction) => {
     if (interaction.user.id !== message.author.id) {
-      return interaction.reply({ content: "❌ You cannot control this page.", ephemeral: true });
+      return interaction.reply({
+        content: "❌ Only the command author can use these controls.",
+        flags: MessageFlags.Ephemeral
+      });
     }
 
-    if (interaction.customId === "modlogs_prev" && currentPage > 0) {
-      currentPage--;
-    } else if (interaction.customId === "modlogs_next" && currentPage < totalPages - 1) {
-      currentPage++;
+    if (interaction.customId === "ml_prev") currentPage = Math.max(0, currentPage - 1);
+    else if (interaction.customId === "ml_next") currentPage++;
+    else if (interaction.customId === "ml_all") {
+      filterMode = "ALL";
+      currentPage = 0;
+    } else if (interaction.customId === "ml_rec") {
+      filterMode = "RECEIVED";
+      currentPage = 0;
+    } else if (interaction.customId === "ml_iss") {
+      filterMode = "ISSUED";
+      currentPage = 0;
     }
 
+    const next = buildEmbed();
     await interaction.update({
-      embeds: [buildEmbed(currentPage)],
-      components: [buildButtons(currentPage)]
+      embeds: [next.embed],
+      components: buildRows(next.totalPages, false)
     });
   });
 
   collector.on("end", () => {
-    const disabledRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId("disabled_prev").setLabel("◀ Previous").setStyle(ButtonStyle.Primary).setDisabled(true),
-      new ButtonBuilder().setCustomId("disabled_page").setLabel(`${currentPage + 1} / ${totalPages}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-      new ButtonBuilder().setCustomId("disabled_next").setLabel("Next ▶").setStyle(ButtonStyle.Primary).setDisabled(true)
-    );
-    replyMsg.edit({ components: [disabledRow] }).catch(() => {});
+    const endState = buildEmbed();
+    replyMsg.edit({ components: buildRows(endState.totalPages, true) }).catch(() => null);
   });
+
+  return replyMsg;
 }
 
 module.exports = {
-  handleModLogsCommand
+  name: "modlogs",
+  aliases: ["logs", "history", "infractions"],
+  description: "Guild-scoped moderation history viewer with filter buttons and fallback persistence.",
+  handleModLogsCommand,
+  execute: handleModLogsCommand
 };
