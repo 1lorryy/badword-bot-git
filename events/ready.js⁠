@@ -1,20 +1,56 @@
-const { initGiveaways } = require("../utils/giveaway.js"); // Adjust if it's in a utils or functions folder
+const fs = require("fs");
+const { Events } = require("discord.js");
+
+let initGiveaways = null;
+try {
+  ({ initGiveaways } = require("../utils/giveaway.js"));
+} catch (err) {
+  console.warn("[ready] utils/giveaway.js not loaded:", err.message);
+}
+
+let timerModule = null;
+try {
+  timerModule = require("../commands/timer.js");
+} catch {
+  // Optional: only used if commands/timer.js exists and exports an initializer
+}
 
 module.exports = {
-  name: "ready",
+  name: Events.ClientReady || "ready",
   once: true,
-  async execute(client, getGuildData, saveData) {
-    console.log(`Ready! Logged in as ${client.user.tag}`);
-    
+
+  async execute(client, getGuildData = null, saveData = null) {
+    if (!client?.user) return;
+
+    const guildCount = client.guilds?.cache?.size ?? 0;
+    const totalMembers = client.guilds?.cache
+      ? [...client.guilds.cache.values()].reduce((sum, g) => sum + (g.memberCount || 0), 0)
+      : 0;
+    const storageMode = fs.existsSync("/data") ? "/data (persistent)" : "local";
+
+    console.log(
+      `[ready] Logged in as ${client.user.tag} | Servers: ${guildCount} | Members: ${totalMembers} | Storage: ${storageMode}`
+    );
+
+    // 1. Restore active giveaways
     try {
-      // Ensure the function exists before calling it to prevent hard crashes
       if (typeof initGiveaways === "function") {
         await initGiveaways(client, getGuildData, saveData);
-      } else {
-        console.error("initGiveaways is not a valid function export.");
+        console.log("[ready] Active giveaways initialized.");
       }
     } catch (error) {
-      console.error("Failed to initialize active giveaways:", error);
+      console.error("[ready] Failed to initialize active giveaways:", error);
     }
-  },
+
+    // 2. Restore persistent timers (if exported by commands/timer.js)
+    try {
+      const initTimersFn = timerModule?.initTimers || timerModule?.restoreTimers;
+      if (typeof initTimersFn === "function") {
+        await initTimersFn(client, getGuildData, saveData);
+        console.log("[ready] Persistent timers restored.");
+      }
+    } catch (error) {
+      console.error("[ready] Failed to restore persistent timers:", error);
+    }
+  }
 };
