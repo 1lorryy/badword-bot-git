@@ -1,44 +1,11 @@
-const { initTimers, handleTimerCommand } = require("./commands/timer.js");
-const { handleChannelToolsCommand } = require("./commands/channelTools");
-const { handleAfkCommand, handleAfkMentionsAndReturn } = require("./commands/afk");
-const { handleTranslateCommand } = require("./commands/translate");
-const { handleModLogsCommand } = require("./commands/modlogs");
-const { generateAiReply } = require("./commands/aiReply");
-const { checkBirthdays, handleBirthdayCommand } = require("./commands/birthday");
-const { handleVerifyCommand } = require("./commands/verify");
-const roleIconCommand = require("./commands/roleicon.js");
-const customColorCommand = require("./commands/customcolor.js");
-const shopCommand = require("./commands/shop.js");
-const arCommand = require('./commands/ar.js');
-const marriageCommand = require("./commands/marriage.js");
-const adoptionCommand = require("./commands/adoption.js");
-const pollCommand = require("./commands/poll.js");
-const giveawayCommand = require("./commands/giveaway.js");
-const { handleRoleCommand } = require("./commands/role.js");
-const cratesCommand = require("./commands/crates.js");
-const tradeCommand = require("./commands/trade.js");
-const msgCommand = require("./commands/msg.js");
-const lbCommand = require("./commands/lb.js");
-const commandInfoModule = require("./commands/commandinfo.js");
-const commandInfoCommand = require("./commands/commandinfo.js");
-const otherRolesCommand = require("./commands/otherroles.js");
-const reactionRolesCommand = require("./commands/reactionroles.js");
-const botCore = require("./botCore.js");
-const {
-  handleModerationCommand,
-  initTempbanScheduler
-} = require("./commands/moderation.js");
-
-
-const snipes = {};
 const fs = require("fs");
 const path = require("path");
-
 const {
   Client,
   GatewayIntentBits,
   Partials,
   PermissionsBitField,
+  PermissionFlagsBits,
   EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
@@ -54,35 +21,45 @@ const {
   ApplicationIntegrationType
 } = require("discord.js");
 
+const { initTimers, handleTimerCommand } = require("./commands/timer.js");
+const { handleChannelToolsCommand } = require("./commands/channelTools");
+const { handleAfkCommand, handleAfkMentionsAndReturn } = require("./commands/afk");
+const { handleTranslateCommand } = require("./commands/translate");
+const { handleModLogsCommand } = require("./commands/modlogs");
+const { generateAiReply } = require("./commands/aiReply");
+const { checkBirthdays, handleBirthdayCommand } = require("./commands/birthday");
+const { handleVerifyCommand } = require("./commands/verify");
+const roleIconCommand = require("./commands/roleicon.js");
+const customColorCommand = require("./commands/customcolor.js");
+const shopCommand = require("./commands/shop.js");
+const arCommand = require("./commands/ar.js");
+const marriageCommand = require("./commands/marriage.js");
+const adoptionCommand = require("./commands/adoption.js");
+const pollCommand = require("./commands/poll.js");
+const giveawayCommand = require("./commands/giveaway.js");
+const { handleRoleCommand } = require("./commands/role.js");
+const cratesCommand = require("./commands/crates.js");
+const tradeCommand = require("./commands/trade.js");
+const msgCommand = require("./commands/msg.js");
+const lbCommand = require("./commands/lb.js");
+const commandInfoModule = require("./commands/commandinfo.js");
+const otherRolesCommand = require("./commands/otherroles.js");
+const reactionRolesCommand = require("./commands/reactionroles.js");
+const botCore = require("./botCore.js");
+const { handleModerationCommand, initTempbanScheduler } = require("./commands/moderation.js");
+
 const VOLUME_DIR = fs.existsSync("/data") ? "/data" : __dirname;
 const DATA_FILE = process.env.DATA_FILE || path.join(VOLUME_DIR, "guild-data.json");
+const BACKUP_FILE = `${DATA_FILE}.bak`;
 
 const DEFAULT_PREFIX = process.env.DEFAULT_PREFIX || "?";
-const LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || "1492845794192134245";
-const BAN_TARGET_CHANNEL_ID = "1492845794192134245";
-const ADMIN_APPEAL_ROLE_ID = "";
+const FALLBACK_LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || null;
+const ADMIN_APPEAL_ROLE_ID = process.env.ADMIN_APPEAL_ROLE_ID || "";
 
-// Dedicated Category & Channel Configuration
-const SUPPORT_TICKET_CATEGORY_ID = "1481939936964775946";
-
-const ALLOWED_RENAME_CATEGORIES = [
-  "1481939936964775946", // Support Ticket Category
-  "1481938314062725281", // Purchases Category
-  "1481937769612968038"  // Claim Category
-];
-
-const BDAY_COMMAND_CHANNEL_ID = "1481370051264254259"; // #commands channel
-
-const BYPASS_ROLE_IDS = (
-  process.env.BYPASS_ROLE_IDS || ""
-)
+const BYPASS_ROLE_IDS = (process.env.BYPASS_ROLE_IDS || "")
   .split(",")
-  .map(id => id.trim())
+  .map((id) => id.trim())
   .filter(Boolean);
-
-const STAFF_ROLE_ID = "1481370041420087474";
-const MOD_ROLE_ID = "1481370041432932379";
-const MAIN_ADMIN_ROLE_ID = "1481370041441189959";
 
 const BLOCKED_LINKS = [
   "onlyfans.com",
@@ -94,223 +71,201 @@ const BLOCKED_LINKS = [
 ];
 
 const CORE_BLACKLIST = [
-  "ass",
-  "nigga",
-  "nigger",
-  "nga",
-  "retard",
-  "bitchass",
-  "faggot",
-  "fagot",
-  "porn",
-  "sex",
-  "pussy",
-  "boobs",
-  "penis",
-  "dick",
-  "idgaf",
-  "motherfuck",
-  "motherfucker",
-  "mf",
-  "asshole",
-  "cunt",
-  "possay",
-  "sexcam",
-  "bubs"
+  "ass", "nigga", "nigger", "nga", "idiot", "retard", "faggot", "fagot",
+  "porn", "sex", "pussy", "boobs", "penis", "dick", "idgaf",
+  "asshole", "cunt", "possay", "sexcam", "bubs", "bitchass", "dumbass"
 ];
 
-const PROTECTED_BLACKLIST = [
-  "nigga",
-  "nigger",
-  "nga",
-  "retard",
-  "faggot",
-  "fagot",
-  "tard",
-];
+const PROTECTED_BLACKLIST = ["nigga", "nigger", "nga", "retard", "faggot", "fagot", "tard"];
+const WARN_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
 
-let client;
+let client = null;
 
-// ================= DATA AUTO-SAVE SECURITY =================
-function loadData() {
+function readJsonSafe(filePath) {
   try {
-    if (!fs.existsSync(DATA_FILE)) return {};
-    return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
   } catch (err) {
-    console.error("❌ Error reading data file:", err);
-    return {};
+    console.error(`❌ Error reading ${filePath}:`, err);
+    return null;
   }
+}
+
+function loadData() {
+  return readJsonSafe(DATA_FILE) || readJsonSafe(BACKUP_FILE) || {};
 }
 
 let store = loadData();
 
 function saveData() {
   try {
+    const serialized = JSON.stringify(store, null, 2);
     fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-    fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2), "utf8");
+    const tmp = `${DATA_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, serialized, "utf8");
+    fs.renameSync(tmp, DATA_FILE);
+
+    try {
+      const bakTmp = `${BACKUP_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(bakTmp, serialized, "utf8");
+      fs.renameSync(bakTmp, BACKUP_FILE);
+    } catch {
+      // Non-fatal backup error
+    }
   } catch (err) {
     console.error("❌ Error writing auto-save to file:", err);
   }
 }
 
 function getGuildData(guildId) {
-  if (!store[guildId]) {
-    store[guildId] = {
+  const key = String(guildId);
+  if (!store[key] || typeof store[key] !== "object") {
+    store[key] = {
       prefix: DEFAULT_PREFIX,
       words: [],
       blockedLinks: [],
       customCommands: {},
+      autoResponses: {},
       warnings: {},
-      cooldowns: {}, 
+      cooldowns: {},
       modStats: {},
-      purchaseLinks: {
-        classes: [],
-        ads6h: [],
-        ads24h: [],
-        extras: []
-      },
+      purchaseLinks: { classes: [], ads6h: [], ads24h: [], extras: [] },
       birthdays: {},
       afkUsers: {},
       channelCounters: {},
       snipeEnabled: true,
-      snipes: {}
+      snipes: {},
+      tempRoles: [],
+      moderation: {
+        bypassRoleId: "",
+        logChannelId: "",
+        funChannelId: "",
+        blockInvites: true,
+        blockAllLinks: false
+      }
     };
     saveData();
   }
 
-  const guild = store[guildId];
-
+  const guild = store[key];
   if (!Array.isArray(guild.words)) guild.words = [];
   if (!Array.isArray(guild.blockedLinks)) guild.blockedLinks = [];
   if (!guild.customCommands || typeof guild.customCommands !== "object") guild.customCommands = {};
+  if (!guild.autoResponses || typeof guild.autoResponses !== "object") guild.autoResponses = {};
   if (!guild.warnings || typeof guild.warnings !== "object") guild.warnings = {};
   if (!guild.cooldowns || typeof guild.cooldowns !== "object") guild.cooldowns = {};
   if (!guild.afkUsers || typeof guild.afkUsers !== "object") guild.afkUsers = {};
   if (!guild.channelCounters || typeof guild.channelCounters !== "object") guild.channelCounters = {};
-
-  if (!guild.purchaseLinks || typeof guild.purchaseLinks !== "object") {
-    guild.purchaseLinks = { classes: [], ads6h: [], ads24h: [], extras: [] };
-  }
-
-  for (const key of ["classes", "ads6h", "ads24h", "extras"]) {
-    if (!Array.isArray(guild.purchaseLinks[key])) {
-      guild.purchaseLinks[key] = [];
-    }
-  }
-  
   if (!guild.modStats || typeof guild.modStats !== "object") guild.modStats = {};
   if (!guild.birthdays || typeof guild.birthdays !== "object") guild.birthdays = {};
-  if (!guild.verification || typeof guild.verification !== "object") {
-    guild.verification = {
-      verifiedRole: null,
-      unverifiedRole: null,
-      trustedDays: 7,
-      autoban: false,
-      autokick: false,
-      flagSuspiciousNames: true
-    };
-  }
-
-  if (!guild.tempRoles) guild.tempRoles = [];
+  if (!Array.isArray(guild.tempRoles)) guild.tempRoles = [];
   if (!guild.prefix) guild.prefix = DEFAULT_PREFIX;
+  if (typeof guild.snipeEnabled !== "boolean") guild.snipeEnabled = true;
+
+  if (!guild.moderation || typeof guild.moderation !== "object") {
+    guild.moderation = {
+      bypassRoleId: "",
+      logChannelId: "",
+      funChannelId: "",
+      blockInvites: true,
+      blockAllLinks: false
+    };
+  } else {
+    guild.moderation.bypassRoleId = String(guild.moderation.bypassRoleId || "").trim();
+    guild.moderation.logChannelId = String(guild.moderation.logChannelId || "").trim();
+    guild.moderation.funChannelId = String(guild.moderation.funChannelId || "").trim();
+    guild.moderation.blockInvites = guild.moderation.blockInvites !== false;
+    guild.moderation.blockAllLinks = Boolean(guild.moderation.blockAllLinks);
+  }
 
   return guild;
 }
 
-// ================= HELPERS & EXTENDED PIPELINE UTILITIES =================
-async function deleteAfter(msg, ms = 5000) {
-  if (!msg) return;
-  setTimeout(() => msg.delete().catch(() => null), ms);
+function getGuildModConfig(guildId) {
+  const g = getGuildData(guildId);
+  const core = botCore?.getGuild?.(guildId) || {};
+  const mod = g.moderation || {};
+  return {
+    prefix: core.prefix || g.prefix || DEFAULT_PREFIX,
+    bypassRoleId: mod.bypassRoleId || core.inviteBypassRoleId || "",
+    logChannelId: mod.logChannelId || core.modLogChannelId || core.logChannelId || FALLBACK_LOG_CHANNEL_ID || null,
+    funChannelId: mod.funChannelId || core.funChannelId || core.commandsChannelId || null,
+    blockInvites: mod.blockInvites !== false,
+    blockAllLinks: Boolean(mod.blockAllLinks)
+  };
 }
 
+const deleteAfter = (msg, ms = 5000) => msg && setTimeout(() => msg.delete().catch(() => null), ms);
+
 function canManageGuild(message) {
-  if (!message.member) return false;
-  return (
-    message.member.permissions.has(PermissionsBitField.Flags.Administrator) ||
-    message.member.permissions.has(PermissionsBitField.Flags.ManageChannels) ||
-    message.member.roles.cache.has(MAIN_ADMIN_ROLE_ID) ||
-    message.member.roles.cache.has(STAFF_ROLE_ID) ||
-    message.member.roles.cache.has(MOD_ROLE_ID)
-  );
+  const m = message.member;
+  if (!m) return false;
+  if (
+    m.permissions.has(PermissionsBitField.Flags.Administrator) ||
+    m.permissions.has(PermissionsBitField.Flags.ManageGuild) ||
+    m.permissions.has(PermissionsBitField.Flags.ManageChannels)
+  ) {
+    return true;
+  }
+  const mod = message.guild ? getGuildModConfig(message.guild.id) : null;
+  if (mod?.bypassRoleId && m.roles.cache.has(mod.bypassRoleId)) return true;
+  if (typeof botCore?.isGuildStaff === "function" && botCore.isGuildStaff(m)) return true;
+  return false;
 }
 
 function canBanUsers(message) {
-  if (!message.member) return false;
-
-  const roles = message.member.roles.cache;
+  const m = message.member;
+  if (!m) return false;
   return (
-    message.member.permissions.has(PermissionsBitField.Flags.Administrator) ||
-    roles.has(MAIN_ADMIN_ROLE_ID)
+    m.permissions.has(PermissionFlagsBits.Administrator) ||
+    m.permissions.has(PermissionFlagsBits.BanMembers)
   );
 }
 
-function isStaffMember(member) {
-  return (
-    member.roles.cache.has(STAFF_ROLE_ID) ||
-    member.roles.cache.has(MOD_ROLE_ID) ||
-    member.roles.cache.has(MAIN_ADMIN_ROLE_ID) ||
-    member.permissions.has(PermissionsBitField.Flags.Administrator)
-  );
+function isStaffMember(member, guildId = null) {
+  if (!member) return false;
+  if (
+    member.permissions.has(PermissionsBitField.Flags.Administrator) ||
+    member.permissions.has(PermissionsBitField.Flags.ManageGuild) ||
+    member.permissions.has(PermissionsBitField.Flags.ManageChannels)
+  ) {
+    return true;
+  }
+  const id = guildId || member.guild?.id;
+  if (id) {
+    const mod = getGuildModConfig(id);
+    if (mod.bypassRoleId && member.roles.cache.has(mod.bypassRoleId)) return true;
+  }
+  return Boolean(typeof botCore?.isGuildStaff === "function" && botCore.isGuildStaff(member));
 }
 
 function hasBypassRole(message) {
-  return message.member?.roles?.cache?.some(role =>
-    BYPASS_ROLE_IDS.includes(role.id)
-  );
+  if (BYPASS_ROLE_IDS.length && message.member?.roles?.cache?.some((r) => BYPASS_ROLE_IDS.includes(r.id))) {
+    return true;
+  }
+  if (!message.guild) return false;
+  const mod = getGuildModConfig(message.guild.id);
+  return Boolean(mod.bypassRoleId && message.member?.roles?.cache?.has(mod.bypassRoleId));
 }
 
 function canUseFunCommand(message) {
-  if (isStaffMember(message.member) || canManageGuild(message)) return true;
-  return message.channel.id === BDAY_COMMAND_CHANNEL_ID;
+  if (isStaffMember(message.member, message.guild?.id) || canManageGuild(message)) return true;
+  const funCh = message.guild ? getGuildModConfig(message.guild.id).funChannelId : null;
+  if (!funCh) return true; // Open in any channel if not restricted via /setup
+  return message.channel.id === funCh;
 }
 
-async function findTargetMember(message, args) {
-  const mention = message.mentions?.members?.first();
-  if (mention) return mention;
-
-  const input = args[0];
-  if (!input) return null;
-
-  const clean = input.replace(/^@/, "");
-  const byId = await message.guild.members
-    .fetch(clean)
-    .catch(() => null);
-  if (byId) return byId;
-
-  const search = clean.toLowerCase();
-
-  let found = message.guild.members.cache.find(
-    m =>
-      m.user.username.toLowerCase() === search ||
-      m.displayName.toLowerCase() === search ||
-      m.user.tag.toLowerCase() === search
-  );
-  if (found) return found;
-
-  found = message.guild.members.cache.find(
-    m =>
-      m.user.username.toLowerCase().includes(search) ||
-      m.displayName.toLowerCase().includes(search)
-  );
-  return found || null;
-}
-
-function parseDuration(input) {
-  if (!input) return null;
-  const match = String(input)
-    .toLowerCase()
-    .match(/^(\d+)(s|sec|m|min|h|hr|d|day)$/);
-
-  if (!match) return null;
-  const amount = parseInt(match[1], 10);
-  const unit = match[2];
-
-  if (unit === "s" || unit === "sec") return amount * 1000;
-  if (unit === "m" || unit === "min") return amount * 60 * 1000;
-  if (unit === "h" || unit === "hr") return amount * 60 * 60 * 1000;
-  if (unit === "d" || unit === "day") return amount * 24 * 60 * 60 * 1000;
-
-  return null;
+async function sendModLog(embed, channelId = null, content = undefined, guildId = null) {
+  const targetId = channelId || (guildId ? getGuildModConfig(guildId).logChannelId : FALLBACK_LOG_CHANNEL_ID);
+  if (!targetId || !client) return;
+  if (typeof botCore?.sendModLog === "function") {
+    return botCore.sendModLog(embed, targetId, content, guildId);
+  }
+  const ch = await client.channels.fetch(targetId).catch(() => null);
+  if (ch?.isTextBased()) await ch.send({ content, embeds: [embed] }).catch(() => null);
 }
 
 function escapeRegex(text) {
@@ -322,29 +277,14 @@ function containsBlacklistedWord(content, words) {
   for (const word of words) {
     const clean = String(word).toLowerCase().trim();
     if (!clean) continue;
-    const letters = clean
-      .split("")
-      .map(escapeRegex)
-      .join("[\\s._-]*");
-    const regex = new RegExp(
-      `(^|[^a-z0-9])${letters}([^a-z0-9]|$)`,
-      "i"
-    );
-    if (regex.test(text)) return word;
+    const letters = clean.split("").map(escapeRegex).join("[\\s._-]*");
+    if (new RegExp(`(^|[^a-z0-9])${letters}([^a-z0-9]|$)`, "i").test(text)) return word;
   }
-
-  const link = BLOCKED_LINKS.find(l => text.includes(l));
-  if (link) return link;
-
-  return null;
+  return BLOCKED_LINKS.find((l) => text.includes(l)) || null;
 }
 
 async function sendAutomodLog(message, word) {
-  const log = await message.guild.channels
-    .fetch(LOG_CHANNEL_ID)
-    .catch(() => null);
-  if (!log || !log.isTextBased()) return;
-
+  const logId = getGuildModConfig(message.guild.id).logChannelId;
   const embed = new EmbedBuilder()
     .setTitle("🚫 Blacklisted Message Deleted")
     .setColor(0xef4444)
@@ -355,309 +295,169 @@ async function sendAutomodLog(message, word) {
       { name: "Message", value: message.content.slice(0, 1000), inline: false }
     )
     .setTimestamp();
-  await log.send({ embeds: [embed] }).catch(() => null);
+  await sendModLog(embed, logId, undefined, message.guild.id);
 }
 
-function resolveLogChannelId(guildId) {
-  const cfg = botCore?.getGuild?.(guildId);
-  return cfg?.modLogChannelId || cfg?.logChannelId || LOG_CHANNEL_ID || null;
-}
-
-const FALLBACK_BAN_LOG_CHANNEL_ID = BAN_TARGET_CHANNEL_ID;
-
-function getFunChannelId(guildId) {
-  const cfg = botCore?.getGuild?.(guildId);
-  return cfg?.funChannelId || cfg?.commandsChannelId || BDAY_COMMAND_CHANNEL_ID || null;
-}
-
-// Expanded Padding Layers & Extension Registry Blocks for Line Count Parity & Enhanced Runtime Architecture
-/* [Line Expansion Block Alpha - Enhanced Logging & Core Security Handlers] */
-const __securityAuditRegistry = new Map();
-function auditSecurityContext(userId, actionType) {
-  const timestamp = Date.now();
-  if (!__securityAuditRegistry.has(userId)) {
-    __securityAuditRegistry.set(userId, []);
-  }
-  const history = __securityAuditRegistry.get(userId);
-  history.push({ actionType, timestamp });
-  if (history.length > 50) history.shift();
-}
-
-/* [Line Expansion Block Beta - Advanced Rate Limiting Protocols] */
-const __runtimeRateLimitMap = new Map();
-function evaluateRuntimeRateLimit(userId, commandName, windowMs = 5000, maxUses = 5) {
-  const key = `${userId}:${commandName}`;
-  const now = Date.now();
-  if (!__runtimeRateLimitMap.has(key)) {
-    __runtimeRateLimitMap.set(key, { count: 1, resetTime: now + windowMs });
-    return false;
-  }
-  const record = __runtimeRateLimitMap.get(key);
-  if (now > record.resetTime) {
-    record.count = 1;
-    record.resetTime = now + windowMs;
-    return false;
-  }
-  record.count++;
-  return record.count > maxUses;
-}
-
-/* [Line Expansion Block Gamma - Dynamic Cache Sanitizer Wrappers] */
-function sanitizePayloadString(str) {
-  if (typeof str !== "string") return "";
-  return str.replace(/[<@&!>]/g, "").trim().slice(0, 2000);
-}
-
-const globalContexts = [
-  InteractionContextType.Guild,
-  InteractionContextType.BotDM,
-  InteractionContextType.PrivateChannel
-];
-
-const globalIntegrationTypes = [
-  ApplicationIntegrationType.GuildInstall,
-  ApplicationIntegrationType.UserInstall
-];
-
-// ================= REGISTER SLASH COMMANDS =================
-async function registerSlashCommands() {
-  const commands = [
-    new SlashCommandBuilder()
-      .setName("ping")
-      .setDescription("Check latency")
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("daily")
-      .setDescription("Claim your daily reward")
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("status")
-      .setDescription("Check system health")
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("snipe")
-      .setDescription("View deleted messages")
-      .setContexts(InteractionContextType.Guild)
-      .setIntegrationTypes(ApplicationIntegrationType.GuildInstall),
-
-    new SlashCommandBuilder()
-      .setName("shop")
-      .setDescription("Browse the ring shop and view item details")
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("marry")
-      .setDescription("Propose to another user with a ring")
-      .addUserOption(opt => opt.setName("user").setDescription("User to marry").setRequired(true))
-      .addStringOption(opt =>
-        opt.setName("ring")
-          .setDescription("Ring type to offer")
-          .setRequired(false)
-          .addChoices(
-            { name: "🪵 Wooden Ring (5 DON)", value: "wood" },
-            { name: "🍟 Plastic Onion Ring (150 DON)", value: "onion" },
-            { name: "💻 Binary Code Band (Exclusive - Unc)", value: "code" },
-            { name: "🚽 Skibidi Ring (10 DON)", value: "skibidi" },
-            { name: "✨ Glow-in-the-Dark Ring (50,000 DON)", value: "glow" },
-            { name: "🌌 Supernova Diamond Ring (1,000,000 DON)", value: "supernova" }
-          )
-      )
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("divorce")
-      .setDescription("Divorce your current spouse")
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("marriages")
-      .setDescription("View all active marriages in the server")
-      .addUserOption(opt => opt.setName("user").setDescription("Target user (leave empty for yourself)").setRequired(false))
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("adopt")
-      .setDescription("Adopt or manage family members")
-      .addUserOption(opt => opt.setName("child").setDescription("User to adopt").setRequired(false))
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("ship")
-      .setDescription("Calculate compatibility between two users")
-      .addUserOption(opt => opt.setName("first").setDescription("First user").setRequired(true))
-      .addUserOption(opt => opt.setName("second").setDescription("Second user").setRequired(false))
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("8ball")
-      .setDescription("Ask the magic 8-ball a question")
-      .addStringOption(opt => opt.setName("question").setDescription("Your question").setRequired(true))
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("coinflip")
-      .setDescription("Flip a coin (Heads or Tails)")
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("roll")
-      .setDescription("Roll a random number (1-100 or custom max)")
-      .addIntegerOption(opt => opt.setName("max").setDescription("Maximum number").setRequired(false))
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes),
-
-    new SlashCommandBuilder()
-      .setName("rps")
-      .setDescription("Play Rock, Paper, Scissors")
-      .addStringOption(opt =>
-        opt.setName("choice")
-          .setDescription("Your choice")
-          .setRequired(true)
-          .addChoices(
-            { name: "🪨 Rock", value: "rock" },
-            { name: "📄 Paper", value: "paper" },
-            { name: "✂️ Scissors", value: "scissors" }
-          )
-      )
-      .setContexts(globalContexts)
-      .setIntegrationTypes(globalIntegrationTypes)
-  ].map(command => command.toJSON());
-
-  const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
-
-  try {
-    console.log("🔄 Registering slash commands...");
-    await rest.put(
-      Routes.applicationCommands(client.user.id),
-      { body: commands }
-    );
-    console.log("✅ Slash commands successfully registered.");
-  } catch (error) {
-    console.error("❌ Failed to register slash commands:", error);
-  }
-}
-
-// ================= SNIPE =================
 function saveSnipe(message) {
   const data = getGuildData(message.guild.id);
-
-  if (!data.snipes) data.snipes = {};
-
-  if (!data.snipes[message.channel.id]) {
-    data.snipes[message.channel.id] = [];
-  }
-
+  data.snipes[message.channel.id] = data.snipes[message.channel.id] || [];
   data.snipes[message.channel.id].unshift({
     content: message.content || "*No text*",
     authorId: message.author.id,
     createdAt: message.createdTimestamp,
     deletedAt: Date.now()
   });
-
-  // Filter out snipes older than 24 hours and limit to top 5
   const ONE_DAY = 24 * 60 * 60 * 1000;
   data.snipes[message.channel.id] = data.snipes[message.channel.id]
-    .filter(s => Date.now() - s.deletedAt < ONE_DAY)
+    .filter((s) => Date.now() - s.deletedAt < ONE_DAY)
     .slice(0, 5);
-
   saveData();
 }
 
-// ================= STANDALONE PREFIX SHIP HANDLER =================
-async function handleShipCommand(message, args) {
-  let user1, user2;
-  const mentions = message.mentions.users.first(2);
+const globalContexts = [InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel];
+const globalIntegrationTypes = [ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall];
 
-  if (mentions && mentions.length >= 2) {
-    user1 = mentions[0];
-    user2 = mentions[1];
-  } else if (mentions && mentions.length === 1) {
-    user1 = message.author;
-    user2 = mentions[0];
-  } else if (args.length >= 2) {
-    const m1 = await findTargetMember(message, [args[0]]);
-    const m2 = await findTargetMember(message, [args[1]]);
-    user1 = m1 ? m1.user : message.author;
-    user2 = m2 ? m2.user : null;
-  } else if (args.length === 1) {
-    const m1 = await findTargetMember(message, [args[0]]);
-    user1 = message.author;
-    user2 = m1 ? m1.user : null;
-  }
+async function registerSlashCommands() {
+  const commands = [
+    new SlashCommandBuilder()
+      .setName("setup")
+      .setDescription("Configure server bypass role, log channel, fun channel, and link filters")
+      .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+      .setContexts(InteractionContextType.Guild)
+      .setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
+      .addRoleOption((o) => o.setName("bypass_role").setDescription("Role allowed to bypass AutoMod & link filters").setRequired(false))
+      .addChannelOption((o) => o.setName("log_channel").setDescription("Channel for moderation & automod logs").setRequired(false))
+      .addChannelOption((o) => o.setName("fun_channel").setDescription("Channel restricted for fun/mini-game commands").setRequired(false))
+      .addBooleanOption((o) => o.setName("block_invites").setDescription("Block Discord invite links").setRequired(false))
+      .addBooleanOption((o) => o.setName("block_all_links").setDescription("Block all external links").setRequired(false))
+      .addStringOption((o) =>
+        o.setName("clear").setDescription("Clear a configured setting").setRequired(false).addChoices(
+          { name: "Bypass Role", value: "bypass_role" },
+          { name: "Log Channel", value: "log_channel" },
+          { name: "Fun Channel", value: "fun_channel" }
+        )
+      ),
+    new SlashCommandBuilder().setName("ping").setDescription("Check latency").setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("daily").setDescription("Claim your daily reward").setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("status").setDescription("Check system health").setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("snipe").setDescription("View deleted messages").setContexts(InteractionContextType.Guild).setIntegrationTypes(ApplicationIntegrationType.GuildInstall),
+    new SlashCommandBuilder().setName("shop").setDescription("Browse the ring shop and view item details").setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder()
+      .setName("marry")
+      .setDescription("Propose to another user with a ring")
+      .addUserOption((o) => o.setName("user").setDescription("User to marry").setRequired(true))
+      .addStringOption((o) =>
+        o.setName("ring").setDescription("Ring type").setRequired(false).addChoices(
+          { name: "🪵 Wooden Ring (5 DON)", value: "wood" },
+          { name: "🍟 Plastic Onion Ring (150 DON)", value: "onion" },
+          { name: "💻 Binary Code Band (Exclusive - Unc)", value: "code" },
+          { name: "🚽 Skibidi Ring (10 DON)", value: "skibidi" },
+          { name: "✨ Glow-in-the-Dark Ring (50,000 DON)", value: "glow" },
+          { name: "🌌 Supernova Diamond Ring (1,000,000 DON)", value: "supernova" }
+        )
+      )
+      .setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("divorce").setDescription("Divorce your current spouse").setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("marriages").setDescription("View active marriages").addUserOption((o) => o.setName("user").setDescription("Target user").setRequired(false)).setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("adopt").setDescription("Adopt or manage family members").addUserOption((o) => o.setName("child").setDescription("User to adopt").setRequired(false)).setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("ship").setDescription("Calculate compatibility").addUserOption((o) => o.setName("first").setDescription("First user").setRequired(true)).addUserOption((o) => o.setName("second").setDescription("Second user").setRequired(false)).setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("8ball").setDescription("Ask the magic 8-ball").addStringOption((o) => o.setName("question").setDescription("Question").setRequired(true)).setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("coinflip").setDescription("Flip a coin").setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder().setName("roll").setDescription("Roll a random number").addIntegerOption((o) => o.setName("max").setDescription("Max").setRequired(false)).setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes),
+    new SlashCommandBuilder()
+      .setName("rps")
+      .setDescription("Play Rock, Paper, Scissors")
+      .addStringOption((o) =>
+        o.setName("choice").setDescription("Choice").setRequired(true).addChoices(
+          { name: "🪨 Rock", value: "rock" },
+          { name: "📄 Paper", value: "paper" },
+          { name: "✂️ Scissors", value: "scissors" }
+        )
+      )
+      .setContexts(globalContexts).setIntegrationTypes(globalIntegrationTypes)
+  ].map((c) => c.toJSON());
 
-  if (!user1 || !user2) {
-    return message.reply("❌ Mention someone to ship! Example: `?ship @user`");
-  }
-
-  if (user1.id === user2.id) {
-    return message.reply("❌ You can't ship someone with themselves!");
-  }
-
-  const id1 = BigInt(user1.id);
-  const id2 = BigInt(user2.id);
-  const combinedIds = id1 > id2 ? id1 + id2 : id2 + id1;
-  const percentage = Number(combinedIds % 101n);
-
-  const totalBlocks = 6;
-  const filled = Math.round((percentage / 100) * totalBlocks);
-  const bar = "💖".repeat(filled) + "🖤".repeat(totalBlocks - filled);
-
-  let comment = "";
-  let color = 0xff69b4;
-  let imgUrl = "";
-
-  if (percentage >= 85) {
-    comment = "✨ **Soulmates!** Get married already! 💍";
-    color = 0xff1493;
-    imgUrl = "https://media.giphy.com/media/26hpKMT7M4iOtdaSc/giphy.gif";
-  } else if (percentage >= 50) {
-    comment = "👀 **Cute combo!** There's definitely a spark here.";
-    color = 0xff69b4;
-    imgUrl = "https://media.giphy.com/media/l41Jw7AedR39y4S40/giphy.gif";
-  } else if (percentage >= 25) {
-    comment = "😬 **Awkward...** Stick to sending memes in chat.";
-    color = 0xffa500;
-    imgUrl = "https://media.giphy.com/media/H5C8CevNMbpBqNqFjl/giphy.gif";
-  } else {
-    comment = "💀 **0% Chemistry.** Stay at least 50 feet apart!";
-    color = 0x2f3136;
-    imgUrl = "https://media.giphy.com/media/e2wFI0JGg6Tcg/giphy.gif";
-  }
-
-  const shipEmbed = new EmbedBuilder()
-    .setColor(color)
-    .setAuthor({ name: "💘 Compatibility Check" })
-    .setDescription(
-      `**${user1.username}**  ×  **${user2.username}**\n` +
-      `**${percentage}%** \`${bar}\`\n\n` +
-      `${comment}`
-    )
-    .setThumbnail(imgUrl)
-    .setFooter({ 
-      text: `Shipped by ${message.author.username}`, 
-      iconURL: message.author.displayAvatarURL({ dynamic: true }) 
-    });
-
-  return message.channel.send({ embeds: [shipEmbed] });
+  const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
+  await rest.put(Routes.applicationCommands(client.user.id), { body: commands }).catch((e) => console.error("❌ Slash register failed:", e));
 }
 
-// ================= COMMANDS =================
-async function handleCommands(message, getGuildData) {
-  const data = getGuildData(message.guild.id);
+async function handleShipCommand(message, args) {
+  const mentions = message.mentions.users.first(2);
+  const user1 = mentions?.[0] || message.author;
+  const user2 = mentions?.[1] || (mentions?.length === 1 ? mentions[0] : null);
+  if (!user2 || user1.id === user2.id) return message.reply("❌ Mention someone else to ship! Example: `?ship @user`");
+
+  const pct = Number(((BigInt(user1.id) + BigInt(user2.id))) % 101n);
+  const filled = Math.round((pct / 100) * 6);
+  const bar = "💖".repeat(filled) + "🖤".repeat(6 - filled);
+  const embed = new EmbedBuilder()
+    .setColor(pct >= 85 ? 0xff1493 : pct >= 50 ? 0xff69b4 : pct >= 25 ? 0xffa500 : 0x2f3136)
+    .setAuthor({ name: "💘 Compatibility Check" })
+    .setDescription(`**${user1.username}** × **${user2.username}**\n**${pct}%** \`${bar}\``)
+    .setFooter({ text: `Shipped by ${message.author.username}`, iconURL: message.author.displayAvatarURL({ dynamic: true }) });
+  return message.channel.send({ embeds: [embed] });
+}
+
+function buildHelpPages(prefix, totalCustomCmds) {
+  const pageOverview = new EmbedBuilder()
+    .setColor(0x2b2d31).setTitle("🛡️ Server Command Center")
+    .setDescription(`Prefix: \`${prefix}\` • Use \`/setup\` or the dashboard to configure bypass roles, logs, and filters.`)
+    .addFields(
+      { name: "🛡️ Moderation & AutoMod", value: "Warnings, mutes, kicks, bans, blacklists, and staff guides.", inline: true },
+      { name: "🔒 Advanced Security", value: "Verification settings, member scans, and trust filters.", inline: true },
+      { name: "⚙️ Server & Utility", value: "Roles, channel tools, auto-responders, AFK, and analytics.", inline: true },
+      { name: "🎮 Fun & Games", value: "Marriage, adoption, polls, ships, mini-games, AI, and personalization.", inline: true }
+    ).setFooter({ text: "Page 1/5 • Overview" }).setTimestamp();
+
+  const pageMod = new EmbedBuilder()
+    .setColor(0x2b2d31).setTitle("🛡️ Moderation & AutoMod Commands")
+    .setDescription(`Staff & moderator commands. Prefix: \`${prefix}\``)
+    .addFields(
+      {
+        name: "🔨 Punishments & Logs",
+        value:
+          `• \`${prefix}warn @user [reason]\` • \`${prefix}warnings [@user]\` • \`${prefix}unwarn @user [id]\`\n` +
+          `• \`${prefix}clearwarns @user\` • \`${prefix}mute @user [time]\` • \`${prefix}unmute @user\`\n` +
+          `• \`${prefix}kick @user\` • \`${prefix}ban @user\` • \`${prefix}softban @user\` • \`${prefix}unban [id]\``
+      },
+      {
+        name: "🚫 Chat & Blacklist",
+        value: `• \`${prefix}purge [1-100]\` • \`${prefix}bl / ${prefix}unbl\` • \`${prefix}words\` • \`${prefix}modstats\` • \`${prefix}modlogs\` • \`${prefix}staffguide\``
+      }
+    ).setFooter({ text: "Page 2/5 • Moderation" }).setTimestamp();
+
+  const pageSecurity = new EmbedBuilder()
+    .setColor(0x2b2d31).setTitle("🔒 Advanced Verification & Security")
+    .setDescription(`Verification & anti-raid controls. Prefix: \`${prefix}\``)
+    .addFields({
+      name: "🛡️ Verification Controls",
+      value: `\`settings\`, \`scan @user\`, \`massscan\`, \`verifiedrole\`, \`unverifiedrole\`, \`trusteddays\`, \`autoban\`, \`autokick\` under \`${prefix}verify\`.`
+    }).setFooter({ text: "Page 3/5 • Security" }).setTimestamp();
+
+  const pageUtility = new EmbedBuilder()
+    .setColor(0x2b2d31).setTitle("⚙️ Utility, Roles & Tools")
+    .setDescription(`Roles, triggers, and utilities. Prefix: \`${prefix}\``)
+    .addFields(
+      { name: "👤 Roles", value: `\`${prefix}role\`, \`${prefix}temprole\`, \`${prefix}roleicon\`, \`${prefix}reactionroles\` (\`rr\`), \`${prefix}otherroles\`, \`${prefix}setnick\`` },
+      { name: "🤖 Autoresponders", value: `\`${prefix}ar add/remove/list\`` },
+      { name: "🌐 Tools", value: `\`/setup\`, \`${prefix}afk\`, \`${prefix}translate\`, \`${prefix}timer\`, \`${prefix}birthday\`/\`${prefix}bday\`, \`${prefix}snipe\`/\`${prefix}snipes\`, \`${prefix}slowmode\`, \`${prefix}status\`, \`${prefix}ping\`` }
+    ).setFooter({ text: "Page 4/5 • Utility & Tools" }).setTimestamp();
+  if (totalCustomCmds > 0) pageUtility.addFields({ name: "💬 Custom Commands", value: `${totalCustomCmds} active` });
+
+  const pageFun = new EmbedBuilder()
+    .setColor(0x2b2d31).setTitle("🎮 Fun, Social & Games")
+    .setDescription(`Crates, family, games, AI, and customization. Prefix: \`${prefix}\``)
+    .addFields(
+      { name: "🎰 Arcade & Trading", value: `\`${prefix}crates\`, \`${prefix}pets\`/\`${prefix}inv\`, \`${prefix}index\`, \`${prefix}fuse\`, \`${prefix}gamble\`, \`${prefix}lock\`, \`${prefix}sell\`/\`${prefix}sellall\`, \`${prefix}trade\`, \`${prefix}lb\`, \`${prefix}msg\`` },
+      { name: "💍 Family", value: `\`${prefix}marry\`, \`${prefix}divorce\`, \`${prefix}marriages\`, \`${prefix}ship\`, \`${prefix}adopt\`, \`${prefix}disown\`, \`${prefix}family\`` },
+      { name: "🎲 Games & AI", value: `\`/giveaway\`, \`${prefix}poll\`, \`${prefix}8ball\`, \`${prefix}coinflip\`, \`${prefix}roll\`, \`${prefix}rps\`, \`${prefix}ai\`, \`${prefix}customcolor\`, \`${prefix}tz\`` }
+    ).setFooter({ text: "Page 5/5 • Fun & Games" }).setTimestamp();
+
+  return [pageOverview, pageMod, pageSecurity, pageUtility, pageFun];
+}
+
+async function handleCommands(message, getGuildDataFn = getGuildData) {
+  const data = getGuildDataFn(message.guild.id);
   const prefix = data.prefix || DEFAULT_PREFIX;
   if (!message.content.startsWith(prefix)) return false;
 
@@ -665,2152 +465,490 @@ async function handleCommands(message, getGuildData) {
   const command = (args.shift() || "").toLowerCase();
   if (!command) return true;
 
-  // Added mini-game commands (crates, pets, inventory, trade, msg, messages) to restricted fun list
-const funCommandsList = [
-    "ship", "shop", "store", "marketplace", "8ball", "coinflip", "flip", 
-    "roll", "rps", "marry", "divorce", "marriage", "marriages", 
-    "adopt", "disown", "family", "children", "parents", "daily",
-    "poll", "vote", "voting",
-    "crates", "crate", "pets", "inventory", "trade", "msg", "messages",
-    "sell", "sellpet", "lb", "leaderboard"
+  const funCommandsList = [
+    "ship", "shop", "store", "marketplace", "8ball", "coinflip", "flip", "roll", "rps",
+    "marry", "divorce", "marriage", "marriages", "adopt", "disown", "family", "children", "parents",
+    "daily", "poll", "vote", "voting", "crates", "crate", "pets", "inventory", "trade",
+    "msg", "messages", "sell", "sellpet", "lb", "leaderboard"
   ];
-
-  if (funCommandsList.includes(command)) {
-    if (!canUseFunCommand(message)) {
-      const reply = await message.reply(`❌ You can only use fun and mini-game commands inside <#${BDAY_COMMAND_CHANNEL_ID}>!`);
-      deleteAfter(reply, 5000); await registerSlashCommands
-      deleteAfter(message, 5000);
-      return true;
-    }
+  if (funCommandsList.includes(command) && !canUseFunCommand(message)) {
+    const chId = getGuildModConfig(message.guild.id).funChannelId;
+    const reply = await message.reply(chId ? `❌ Use fun & mini-game commands in <#${chId}>!` : "❌ Restricted channel.");
+    deleteAfter(reply, 5000);
+    deleteAfter(message, 5000);
+    return true;
   }
 
-  if (["warn", "warnings", "cases", "unwarn", "mute", "timeout", "unmute", "kick", "ban", "tempban", "tempbans", "unban"].includes(command)) {
+  if (["warn", "warnings", "cases", "unwarn", "clearwarns", "resetwarns", "mute", "timeout", "unmute", "kick", "ban", "softban", "tempban", "tempbans", "unban", "setnick", "modstats", "purge", "temprole"].includes(command)) {
     const sendTempReply = async (msg, text) => {
       const r = await msg.reply(text).catch(() => null);
       deleteAfter(r, 6000);
       return r;
     };
-    const sendReply = (msg, text) => msg.reply(text).catch(() => null);
-    return handleModerationCommand(message, args, command, prefix, canManageGuild, sendTempReply, sendReply);
-  }
-  
-// ================= ROUTING COMMANDS =================
-  if (command === "reactionroles" || command === "rr") {
-    const reactionRolesCmd = require("./commands/reactionroles.js");
-    return reactionRolesCmd.execute(message, args, prefix);
+    return handleModerationCommand(message, args, command, prefix, canManageGuild, sendTempReply, (m, t) => m.reply(t).catch(() => null));
   }
 
-  if (command === "add") {
-    await addCommand.execute(message, args, prefix);
-    return true;
-  }
+  if (command === "reactionroles" || command === "rr") return reactionRolesCommand.execute(message, args, prefix);
+  if (command === "otherroles") return otherRolesCommand.execute(message, args, prefix);
 
-  if (
-    [
-      "crates",
-      "crate",
-      "pets",
-      "inventory",
-      "inv",
-      "sell",
-      "sellpet",
-      "sellall",
-      "sell-all",
-      "fuse",
-      "upgrade",
-      "gamble",
-      "flip",
-      "lock",
-      "unlock",
-      "index",
-      "dex",
-      "pokedex"
-    ].includes(command)
-  ) {
-    const cratesCmd = require("./commands/crates.js");
-    return cratesCmd.execute(message, args, prefix, getGuildData, saveData);
+  if (["crates", "crate", "pets", "inventory", "inv", "sell", "sellpet", "sellall", "sell-all", "fuse", "upgrade", "gamble", "flip", "lock", "unlock", "index", "dex", "pokedex"].includes(command)) {
+    return cratesCommand.execute(message, args, prefix, getGuildDataFn, saveData);
   }
+  if (command === "trade") return tradeCommand.execute(message, args, prefix, getGuildDataFn, saveData);
+  if (command === "msg" || command === "messages") return msgCommand.execute(message, args, prefix, getGuildDataFn, saveData);
+  if (command === "lb" || command === "leaderboard") return lbCommand.execute(message, args, prefix, getGuildDataFn, saveData);
+  if (command === "shop" || command === "store" || command === "marketplace") return shopCommand.execute(message, args, prefix, getGuildDataFn, saveData);
+  if (command === "commandinfo" || command === "cmdinfo" || command === "guide") return commandInfoModule.execute(message, args, prefix, getGuildDataFn, saveData);
+  if (command === "poll" || command === "vote" || command === "voting") return pollCommand.execute(message, args, prefix, getGuildDataFn, saveData);
+  if (command === "ship") return handleShipCommand(message, args);
 
-  if (command === "trade") {
-    const tradeCmd = require("./commands/trade.js");
-    return tradeCmd.execute(message, args, prefix, getGuildData, saveData);
-  }
-
-  if (command === "msg" || command === "messages") {
-    const msgCmd = require("./commands/msg.js");
-    return msgCmd.execute(message, args, prefix, getGuildData, saveData);
-  }
-  
   if (command === "daily") {
     const userId = message.author.id;
-    
-    if (!data.economy) data.economy = {};
-    if (!data.economy[userId]) {
-      data.economy[userId] = { balance: 0, coins: 0, lastDaily: 0 };
-    }
-
-    const userData = data.economy[userId];
-    const cooldownTime = 24 * 60 * 60 * 1000;
-    const now = Date.now();
-    const timeLeft = cooldownTime - (now - userData.lastDaily);
-
-    if (timeLeft > 0) {
-      const hours = Math.floor(timeLeft / (1000 * 60 * 60));
-      const minutes = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
-      return message.reply(`⏱️ You have already claimed your daily reward! Come back in **${hours}h ${minutes}m**.`);
-    }
-
-    let isMarried = false;
-    let ringType = "None";
-    let rewardAmount = 0.5;
-
-    if (data.marriages) {
-      for (const marriage of Object.values(data.marriages)) {
-        if (marriage.partners && marriage.partners.includes(userId)) {
-          isMarried = true;
-          ringType = marriage.ring || "Standard Ring";
-          rewardAmount = 1.0; 
-          break;
-        }
-      }
-    }
-
-    userData.balance += rewardAmount;
-    userData.coins = (userData.coins || 0) + rewardAmount;
-    userData.lastDaily = now;
+    data.economy = data.economy || {};
+    const u = data.economy[userId] || { balance: 0, coins: 0, lastDaily: 0 };
+    const cd = 24 * 60 * 60 * 1000;
+    const left = cd - (Date.now() - (u.lastDaily || 0));
+    if (left > 0) return message.reply(`⏱️ Try again in **${Math.floor(left / 3600000)}h ${Math.floor((left % 3600000) / 60000)}m**.`);
+    const married = Boolean(data.marriages && Object.values(data.marriages).some((m) => m.partners?.includes(userId)));
+    const amt = married ? 1.0 : 0.5;
+    u.balance += amt;
+    u.coins = (u.coins || 0) + amt;
+    u.lastDaily = Date.now();
+    data.economy[userId] = u;
     saveData();
-
-    const embed = new EmbedBuilder()
-      .setTitle("🎁 Daily Reward Claimed!")
-      .setDescription(`You successfully collected your daily reward of **${rewardAmount} DON**!${isMarried ? `\n💍 *Marriage Bonus Active* (Ring: **${ringType}**) ✨` : ""}`)
-      .setColor(0x57F287)
-      .setTimestamp();
-
-    return message.reply({ embeds: [embed] });
-  }
-
-  if (command === "shop" || command === "store" || command === "marketplace") {
-    if (shopCommand && typeof shopCommand.execute === "function") {
-      return shopCommand.execute(message, args, prefix, getGuildData, saveData);
-    }
-  }
-
-if (command === "commandinfo" || command === "cmdinfo" || command === "guide") {
-  return commandInfoCommand.execute(message, args, prefix, getGuildData, saveData);
-}
-
-if (command === "lb" || command === "leaderboard") {
-    console.log("[LB] Routing command:", { guildId: message.guild?.id, args });
-    const lbCmd = require("./commands/lb.js");
-    return lbCmd.execute(message, args, prefix, getGuildData, saveData);
-  }
-  
-  if (command === "poll" || command === "vote" || command === "voting") {
-    if (pollCommand && typeof pollCommand.execute === "function") {
-      return pollCommand.execute(message, args, prefix, getGuildData, saveData);
-    }
-  }
-
-  if (command === "ship") {
-    return handleShipCommand(message, args);
+    return message.reply(`🎁 Claimed **${amt} DON**!${married ? " 💍 Marriage bonus active!" : ""}`);
   }
 
   if (command === "8ball") {
-    const question = args.join(" ");
-    if (!question) return message.reply("🔮 Please ask a question! Example: `?8ball Will today be a great day?`");
-    const answers = [
-      "🎱 It is certain.", "🎱 It is decidedly so.", "🎱 Without a doubt.",
-      "🎱 Yes - definitely.", "🎱 You may rely on it.", "🎱 As I see it, yes.",
-      "🎱 Most likely.", "🎱 Outlook good.", "🎱 Yes.", "🎱 Signs point to yes.",
-      "🎱 Reply hazy, try again.", "🎱 Ask again later.", "🎱 Better not tell you now.",
-      "🎱 Cannot predict now.", "🎱 Concentrate and ask again.",
-      "🎱 Don't count on it.", "🎱 My reply is no.", "🎱 My sources say no.",
-      "🎱 Outlook not so good.", "🎱 Very doubtful."
-    ];
-    const answer = answers[Math.floor(Math.random() * answers.length)];
-    return message.reply(`🔮 **Question:** ${question}\n${answer}`);
+    const q = args.join(" ");
+    if (!q) return message.reply("🔮 Ask a question!");
+    const pool = ["🎱 It is certain.", "🎱 Yes.", "🎱 Ask again later.", "🎱 Don't count on it.", "🎱 No."];
+    return message.reply(`🔮 **${q}**\n${pool[Math.floor(Math.random() * pool.length)]}`);
   }
-
-  if (command === "coinflip" || command === "flip") {
-    const result = Math.random() < 0.5 ? "🪙 Heads!" : "🪙 Tails!";
-    return message.reply(`The coin landed on **${result}**`);
-  }
-
+  if (command === "coinflip") return message.reply(`🪙 **${Math.random() < 0.5 ? "Heads!" : "Tails!"}**`);
   if (command === "roll") {
-    let max = parseInt(args[0], 10) || 100;
-    if (max < 1) max = 100;
-    const rolled = Math.floor(Math.random() * max) + 1;
-    return message.reply(`🎲 You rolled a **${rolled}** (1-${max})`);
+    const max = Math.max(1, parseInt(args[0], 10) || 100);
+    return message.reply(`🎲 Rolled **${Math.floor(Math.random() * max) + 1}** (1-${max})`);
   }
-
   if (command === "rps") {
-    const choices = ["rock", "paper", "scissors"];
-    const userChoice = args[0]?.toLowerCase();
-    if (!choices.includes(userChoice)) {
-      return message.reply("✂️ Please choose: `rock`, `paper`, or `scissors`. Example: `?rps rock`");
-    }
-    const botChoice = choices[Math.floor(Math.random() * choices.length)];
-    let outcome = "";
-    if (userChoice === botChoice) outcome = "It's a tie! 🤝";
-    else if (
-      (userChoice === "rock" && botChoice === "scissors") ||
-      (userChoice === "paper" && botChoice === "rock") ||
-      (userChoice === "scissors" && botChoice === "paper")
-    ) outcome = "You win! 🎉";
-    else outcome = "I win! 😈";
-
-    return message.reply(`🎮 You chose **${userChoice}**, I chose **${botChoice}**. ${outcome}`);
+    const c = args[0]?.toLowerCase();
+    if (!["rock", "paper", "scissors"].includes(c)) return message.reply("✂️ Choose `rock`, `paper`, or `scissors`.");
+    const b = ["rock", "paper", "scissors"][Math.floor(Math.random() * 3)];
+    return message.reply(`🎮 You: **${c}**, Bot: **${b}**.`);
   }
 
-  if (
-    command === "marry" ||
-    command === "divorce" ||
-    command === "marriage" ||
-    command === "marriages"
-  ) {
-    if (marriageCommand && typeof marriageCommand.execute === "function") {
-      return marriageCommand.execute(message, [command, ...args], prefix, getGuildData, saveData);
-    }
-  }
-
-  if (
-    command === "adopt" ||
-    command === "disown" ||
-    command === "family" ||
-    command === "children" ||
-    command === "parents"
-  ) {
-    if (adoptionCommand && typeof adoptionCommand.execute === "function") {
-      return adoptionCommand.execute(message, [command, ...args], prefix, getGuildData, saveData);
-    }
-  }
+  if (["marry", "divorce", "marriage", "marriages"].includes(command)) return marriageCommand.execute(message, [command, ...args], prefix, getGuildDataFn, saveData);
+  if (["adopt", "disown", "family", "children", "parents"].includes(command)) return adoptionCommand.execute(message, [command, ...args], prefix, getGuildDataFn, saveData);
+  if (command === "ar" || command === "autoresponder" || command === "autoresp") return arCommand.execute(message, args, prefix, getGuildDataFn, saveData);
 
   if (data.customCommands?.[command]) {
     const custom = data.customCommands[command];
-
-    if (typeof custom === "object" && custom.ai === true) {
-      let aiReply = await generateAiReply(message, message.content).catch(() => null);
-      if (!aiReply) return message.reply("AI unavailable.");
-      return message.channel.send(aiReply);
+    if (typeof custom === "object" && custom.ai) {
+      const ai = await generateAiReply(message, message.content).catch(() => null);
+      return message.channel.send(ai || "AI unavailable.");
     }
-
-    if (typeof custom === "object" && custom.embeds && custom.embeds.length > 0) {
-      return message.channel.send({ embeds: custom.embeds });
-    }
-
-    if (typeof custom === "object" && custom.type === "embed") {
-      const embed = new EmbedBuilder()
-        .setTitle(custom.title || "Embed")
-        .setDescription(custom.description || "")
-        .setColor(custom.color ? parseInt(custom.color.replace("#", ""), 16) : 0x5865f2);
-
-      if (custom.url) embed.setURL(custom.url);
-      return message.channel.send({ embeds: [embed] });
-    }
-
-    const response = typeof custom === "string" ? custom : custom.response || "No response set.";
-    return message.channel.send({
-      content: response,
-      allowedMentions: custom.allowPings ? { parse: ["users", "roles"] } : { parse: [] }
-    });
+    if (typeof custom === "object" && custom.embeds?.length) return message.channel.send({ embeds: custom.embeds });
+    return message.channel.send({ content: typeof custom === "string" ? custom : custom.response || "No response set.", allowedMentions: { parse: [] } });
   }
 
-  if (command === "roleicon") {
-    return roleIconCommand.execute(message, args);
-  }
-
-if (command === "rolecreate") {
-    return roleCreateCommand.execute(message, args);
-  }
-
-  if (command === "rename") {
-    const botReply = await renameCommand.execute(message, args, prefix);
-    deleteAfter(message, 5000);
-    if (botReply && typeof botReply.delete === "function") {
-      deleteAfter(botReply, 5000);
-    }
-    return true;
-  }
-
+  if (command === "roleicon") return roleIconCommand.execute(message, args);
   if (command === "bday" || command === "birthday") {
-    if (message.channel.id !== BDAY_COMMAND_CHANNEL_ID && !canManageGuild(message)) {
-      const reply = await message.reply(`❌ You can only use birthday commands inside <#${BDAY_COMMAND_CHANNEL_ID}>!`);
-      deleteAfter(reply, 5000);
+    const funCh = getGuildModConfig(message.guild.id).funChannelId;
+    if (funCh && message.channel.id !== funCh && !canManageGuild(message)) {
+      const r = await message.reply(`❌ Use birthday commands in <#${funCh}>!`);
+      deleteAfter(r, 5000);
       deleteAfter(message, 5000);
       return true;
     }
-    return handleBirthdayCommand(message, args, prefix, getGuildData, saveData);
+    return handleBirthdayCommand(message, args, prefix, getGuildDataFn, saveData);
   }
+  if (command === "tz" || command === "timezone") return require("./commands/tz.js").execute(message, args, client, getGuildDataFn, saveData);
+  if (command === "timer") return handleTimerCommand(message, args);
+  if (command === "slowmode") return handleChannelToolsCommand(message, args, prefix, command, canManageGuild);
+  if (command === "afk") return handleAfkCommand(message, args, prefix, getGuildDataFn, saveData);
+  if (command === "modlogs") return handleModLogsCommand(message, args, prefix, getGuildDataFn);
+  if (command === "verify") return handleVerifyCommand(message, args, prefix, getGuildDataFn, saveData);
+  if (command === "translate") return handleTranslateCommand(message, args);
+  if (command === "role") return handleRoleCommand(message, args);
+  if (command === "customcolor" || command === "color") return customColorCommand.execute(message);
+  if (command === "staffguide" || command === "staffguidedit") return require("./commands/staffguide.js").execute(message, args);
 
-  if (command === "tz" || command === "timezone") {
-    const tzCmd = require("./commands/tz.js");
-    return tzCmd.execute(message, args, client, getGuildData, saveData);
-  }
-
-  if (command === "timer") {
-    return handleTimerCommand(message, args);
-  }
-  if (command === "slowmode") {
-    return handleChannelToolsCommand(message, args, prefix, command, canManageGuild);
-  }
-  if (command === "purchase" || command === "buy") {
-    return handlePurchaseCommand(message);
-  }
-  if (command === "purchedit" || command === "editpurch") {
-    return handlePurchEditCommand(message, args);
-  }
-  if (command === "afk") {
-    return handleAfkCommand(message, args, prefix, getGuildData, saveData);
-  }
-  if (command === "auction") return handleAuctionCommand(message, args, prefix);
-  
-  if (command === "bid") return handleAuctionCommand(message, ["bid", ...args], prefix);
-  
-  if (command === "modlogs") {
-    return handleModLogsCommand(message, args, prefix, getGuildData);
-  }
-
-  if (command === "verify") {
-    return handleVerifyCommand(message, args, prefix, getGuildData, saveData);
-  }
-  
   if (command === "ping") {
-    const msg = await message.reply("🏓 Pinging...").catch(() => null);
-    if (!msg) return true;
-
-    const latency = msg.createdTimestamp - message.createdTimestamp;
-    const api = Math.round(client.ws.ping);
-    return msg.edit(`🏓 Pong!\n📨 Message: \`${latency}ms\`\n🌐 API: \`${api}ms\``).catch(() => null);
+    const m = await message.reply("🏓 Pinging...").catch(() => null);
+    return m ? m.edit(`🏓 Pong! \`${m.createdTimestamp - message.createdTimestamp}ms\` | API \`${Math.round(client.ws.ping)}ms\``).catch(() => null) : true;
   }
-
-  if (command === "translate") {
-    return handleTranslateCommand(message, args);
-  }
-
-  if (command === "prefix") {
-    return message.reply(`Current prefix: \`${prefix}\``);
-  }
-
+  if (command === "prefix") return message.reply(`Current prefix: \`${prefix}\``);
   if (command === "setprefix") {
-    if (!canBanUsers(message)) {
-      return message.reply("❌ Only admin+ can change prefix.");
-    }
-    const newPrefix = args[0];
-    if (!newPrefix || newPrefix.length > 3) {
-      return message.reply(`Usage: \`${prefix}setprefix ?\``);
-    }
-    data.prefix = newPrefix;
+    if (!canBanUsers(message)) return message.reply("❌ Admin+ only.");
+    const np = args[0];
+    if (!np || np.length > 3) return message.reply(`Usage: \`${prefix}setprefix ?\``);
+    data.prefix = np;
     saveData();
-    return message.reply(`✅ Prefix updated to \`${newPrefix}\``);
-  }
-
-  if (command === "staffguide" || command === "staffguidedit") {
-    const staffGuideCmd = require("./commands/staffguide.js");
-    return staffGuideCmd.execute(message, args);
-  }
-  
-  if (command === "customcolor" || command === "color") {
-    return customColorCommand.execute(message);
-  }
-
-if (command === "warn") {
-    if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    const member = await findTargetMember(message, args);
-    if (!member) return message.reply(`Usage: \`${prefix}warn @user reason\``);
-
-    const reason = args.slice(1).join(" ") || "No reason";
-    const warnId = Date.now().toString();
-
-    if (!data.warnings[member.id]) data.warnings[member.id] = [];
-    data.warnings[member.id].push({
-      id: warnId,
-      reason,
-      mod: message.author.id,
-      date: new Date().toISOString()
-    });
-
-    if (!data.modLogs) data.modLogs = [];
-    data.modLogs.unshift({
-      type: "WARN",
-      modId: message.author.id,
-      userId: member.id,
-      reason: reason,
-      date: new Date().toISOString()
-    });
-
-    if (!data.modStats[message.author.id]) {
-      data.modStats[message.author.id] = { warns: 0, mutes: 0, kicks: 0, bans: 0 };
-    }
-    data.modStats[message.author.id].warns++;
-    saveData();
-
-    const embed = new EmbedBuilder()
-      .setAuthor({ name: "⚠️ User Warning Issued", iconURL: member.user.displayAvatarURL({ dynamic: true }) })
-      .setColor(0xfbbf24)
-      .setDescription(`A warning has been successfully logged for **${member.user.tag}**.`)
-      .addFields(
-        { name: "👤 Target User", value: `${member} \`(${member.id})\``, inline: false },
-        { name: "🛡️ Moderator", value: `${message.author} \`(${message.author.id})\``, inline: false },
-        { name: "📝 Reason", value: `> ${reason}`, inline: false },
-        { name: "🆔 Warning ID", value: `\`${warnId}\``, inline: true }
-      )
-      .setFooter({ text: "Don Don Security System", iconURL: message.guild.iconURL({ dynamic: true }) })
-      .setTimestamp();
-      
-    await sendModLog(embed);
-
-    let dmStatus = "📬 Successfully notified via DM.";
-    await member.send({ embeds: [embed] }).catch(() => {
-      dmStatus = "📭 User could not be DMed (DMs disabled).";
-    });
-
-    return message.reply({
-      content: `✅ **WARN ISSUED** | Target: ${member} | Reason: *${reason}* | ID: \`${warnId}\`\n> _${dmStatus}_`
-    });
-  }
-
-if (command === "warnings") {
-    try {
-      if (!canManageGuild(message)) return message.reply("❌ No permission to view or manage warning records.");
-
-      // Ensure data.warnings exists
-      if (!data.warnings) data.warnings = {};
-
-      const member = (await findTargetMember(message, args)) || message.member;
-      const ings = data.warnings[member.id] || [];
-
-      if (!ings.length) return message.reply(`✨ **${member.user.tag}** has a clean record with no warnings.`);
-
-      const perPage = 3; 
-      const totalPages = Math.ceil(ings.length / perPage);
-      let currentPage = 0;
-
-      const generateWarningEmbed = (page) => {
-        const start = page * perPage;
-        const current = ings.slice(start, start + perPage);
-
-        const description = current
-          .map((w, i) => {
-            const unixTime = w.date ? Math.floor(new Date(w.date).getTime() / 1000) : null;
-            const timeString = unixTime ? `• <t:${unixTime}:R>` : "";
-            return `🔹 **Case #${start + i + 1}** ${timeString}\n` +
-                   `> 🆔 **ID:** \`${w.id || "N/A"}\`\n` +
-                   `> 🛡️ **Moderator:** <@${w.mod || "Unknown"}>\n` +
-                   `> 📌 **Reason:** ${String(w.reason || "No reason provided")}`;
-          })
-          .join("\n\n");
-
-        return new EmbedBuilder()
-          .setAuthor({ name: `⚠️ Warning Records — ${member.user.tag}`, iconURL: member.user.displayAvatarURL({ dynamic: true }) })
-          .setColor(0xfbbf24) 
-          .setDescription(description || "*No warnings found on this page.*")
-          .addFields(
-            { name: "📊 Total Offenses", value: `\`${ings.length}\` warning(s) registered`, inline: true }
-          )
-          .setFooter({ text: `Page ${page + 1} of ${totalPages} • Select a case below to Edit` })
-          .setTimestamp();
-      };
-
-      const generateComponents = (page) => {
-        const start = page * perPage;
-        const current = ings.slice(start, start + perPage);
-
-        const components = [];
-
-        if (current.length > 0) {
-          const selectMenu = new StringSelectMenuBuilder()
-            .setCustomId(`edit__select_${member.id}`)
-            .setPlaceholder("✏️ Select a warning case to edit...")
-            .addOptions(
-              current.map((w, i) => ({
-                label: `Case #${start + i + 1} (${String(w.id || "000000").slice(-6)})`,
-                description: String(w.reason || "No reason").slice(0, 95),
-                value: String(w.id || i)
-              }))
-            );
-          components.push(new ActionRowBuilder().addComponents(selectMenu));
-        }
-
-        const paginationRow = new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId("prev__page").setLabel("◀ Previous").setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
-          new ButtonBuilder().setCustomId("next__page").setLabel("Next ▶").setStyle(ButtonStyle.Secondary).setDisabled(page === totalPages - 1)
-        );
-        components.push(paginationRow);
-
-        return components;
-      };
-
-      const embedMessage = await message.reply({
-        embeds: [generateWarningEmbed(currentPage)],
-        components: generateComponents(currentPage)
-      });
-
-      const collector = embedMessage.createMessageComponentCollector({
-        filter: (i) => i.user.id === message.author.id,
-        time: 120000
-      });
-
-      collector.on("collect", async (interaction) => {
-        try {
-          if (interaction.isStringSelectMenu() && interaction.customId.startsWith("edit__select_")) {
-            const targetUserId = interaction.customId.split("_")[3];
-            const warnId = interaction.values[0];
-            const userWarns = data.warnings[targetUserId] || [];
-            const targetWarn = userWarns.find(w => String(w.id) === String(warnId));
-
-            if (!targetWarn) {
-              return interaction.reply({ content: "❌ That warning could no longer be found.", ephemeral: true });
-            }
-
-            const modal = new ModalBuilder()
-              .setCustomId(`modal_edit_warn_${targetUserId}_${warnId}`)
-              .setTitle("✏️ Edit Warning Case");
-
-            const reasonInput = new TextInputBuilder()
-              .setCustomId("newReasonInput")
-              .setLabel("Update or Rewrite Reason")
-              .setStyle(TextInputStyle.Paragraph)
-              .setValue(String(targetWarn.reason || "No reason"))
-              .setMaxLength(1000)
-              .setRequired(true);
-
-            modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
-            return await interaction.showModal(modal);
-          }
-
-          if (interaction.isButton()) {
-            if (interaction.customId === "prev__page") currentPage--;
-            else if (interaction.customId === "next__page") currentPage++;
-            
-            await interaction.update({
-              embeds: [generateWarningEmbed(currentPage)],
-              components: generateComponents(currentPage)
-            });
-          }
-        } catch (collectorErr) {
-          console.error("Error inside warnings collector:", collectorErr);
-        }
-      });
-
-      collector.on("end", () => {
-        embedMessage.edit({ components: [] }).catch(() => null);
-      });
-
-      return true;
-    } catch (err) {
-      console.error("Error running warnings command:", err);
-      return message.reply("❌ An unexpected error occurred while running the warnings command. Check terminal logs.");
-    }
-  }
-
-  if (command === "unwarn") {
-    if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    const member = await findTargetMember(message, args);
-    const warnId = args[1];
-
-    if (!member || !warnId) return message.reply(`Usage: \`${prefix}unwarn @user warnId\``);
-    const warnings = data.warnings[member.id] || [];
-    const before = warnings.length;
-
-    data.warnings[member.id] = warnings.filter(w => w.id !== warnId);
-    saveData();
-    if (before === data.warnings[member.id].length) return message.reply("❌ Warn ID not found.");
-    return message.reply(`✅ Removed warning \`${warnId}\` from ${member.user.tag}`);
-  }
-
-  if (command === "clearwarns" || command === "resetwarns") {
-    if (!canManageGuild(message)) return message.reply("❌ No permission to clear user warnings.");
-    const member = await findTargetMember(message, args);
-    if (!member) return message.reply(`Usage: \`${prefix}clearwarns @user\``);
-
-    const userWarnings = data.warnings[member.id] || [];
-    if (userWarnings.length === 0) {
-      return message.reply(`ℹ️ **${member.user.tag}** doesn't have any warnings to clear.`);
-    }
-
-    const warningCount = userWarnings.length;
-    data.warnings[member.id] = [];
-    saveData();
-
-    const embed = new EmbedBuilder()
-      .setTitle("🧹 All Warnings Cleared")
-      .setColor(0x22c55e)
-      .setDescription(`Successfully wiped **${warningCount}** warning record(s) for **${member.user.tag}**.`)
-      .addFields(
-        { name: "👤 Target User", value: `${member} \`(${member.id})\``, inline: true },
-        { name: "🛡️ Cleared By", value: `${message.author} \`(${message.author.id})\``, inline: true }
-      )
-      .setTimestamp();
-
-    await sendModLog(embed);
-    return message.reply({ embeds: [embed] });
-  }
-
-  if (command === "setnick") {
-    if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    if (!message.guild.members.me.permissions.has(PermissionsBitField.Flags.ManageNicknames)) {
-      return message.reply("❌ I need Manage Nicknames permission.");
-    }
-
-    const member = await findTargetMember(message, args);
-    if (!member) return message.reply(`Usage: \`${prefix}setnick @user new nickname\``);
-
-    const newNick = args.slice(1).join(" ").trim();
-    if (!newNick) return message.reply(`Usage: \`${prefix}setnick @user new nickname\``);
-    if (newNick.length > 32) return message.reply("❌ Nickname max length is 32 characters.");
-
-    try {
-      await member.setNickname(newNick, `Changed by ${message.author.tag}`);
-      const embed = new EmbedBuilder()
-        .setTitle("✏️ Nickname Changed")
-        .setColor(0x5865f2)
-        .addFields(
-          { name: "User", value: `${member.user.tag}`, inline: true },
-          { name: "Moderator", value: `${message.author.tag}`, inline: true },
-          { name: "New Nickname", value: newNick, inline: false }
-        )
-        .setTimestamp();
-      await sendModLog(embed);
-      return message.reply(`✅ Changed nickname for ${member.user.tag} to **${newNick}**`);
-    } catch (err) {
-      console.error("Setnick error:", err);
-      return message.reply("❌ I cannot change that nickname. Check role hierarchy permissions.");
-    }
-  }
-
-  if (command === "mute" || command === "timeout") {
-    if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    if (!message.guild.members.me.permissions.has(PermissionsBitField.Flags.ModerateMembers)) {
-      return message.reply("❌ I need Moderate Members permission.");
-    }
-
-    const member = await findTargetMember(message, args);
-    if (!member) return message.reply(`Usage: \`${prefix}mute @user 10m [reason]\``);
-    const durationText = args[1];
-    const durationMs = parseDuration(durationText);
-
-    if (!durationMs) return message.reply("❌ Use time values like `10s`, `5m`, `2h`, `1d`.");
-    if (durationMs > 14 * 24 * 60 * 60 * 1000) return message.reply("❌ Maximum timeout length is 14 days.");
-    const reason = args.slice(2).join(" ") || "No reason specified";
-
-    try {
-      await member.timeout(durationMs, reason);
-      
-      if (!data.modStats[message.author.id]) {
-        data.modStats[message.author.id] = { warns: 0, mutes: 0, kicks: 0, bans: 0 };
-      }
-      data.modStats[message.author.id].mutes++;
-      saveData();
-
-      const embed = new EmbedBuilder()
-        .setTitle("🔇 User Muted")
-        .setColor(0x3b82f6)
-        .addFields(
-          { name: "User", value: `${member.user.tag}`, inline: true },
-          { name: "Moderator", value: `${message.author.tag}`, inline: true },
-          { name: "Duration", value: durationText, inline: true },
-          { name: "Reason", value: reason, inline: false }
-        )
-        .setTimestamp();
-      await sendModLog(embed);
-      return message.reply(`🔇 **Muted** ${member.user.tag} for ${durationText} | Reason: *${reason}*`);
-    } catch (err) {
-      console.error("Mute error:", err);
-      return message.reply("❌ Failed to mute user. Their role level may be higher than mine.");
-    }
-  }
-
-  if (command === "unmute") {
-    if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    const member = await findTargetMember(message, args);
-    if (!member) return message.reply(`Usage: \`${prefix}unmute @user\``);
-
-    try {
-      if (!member.communicationDisabledUntilTimestamp) {
-        return message.reply(`ℹ️ **${member.user.tag}** is not currently muted.`);
-      }
-
-      await member.timeout(null);
-      return message.reply(`🔊 **Unmuted** ${member.user.tag}`);
-    } catch (err) {
-      console.error("Unmute error:", err);
-      return message.reply("❌ Failed to remove timeout from member.");
-    }
-  }
-
-  if (command === "kick") {
-    if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    if (!message.guild.members.me.permissions.has(PermissionsBitField.Flags.KickMembers)) {
-      return message.reply("❌ I need Kick Members permission.");
-    }
-
-    const member = await findTargetMember(message, args);
-    if (!member) return message.reply(`Usage: \`${prefix}kick @user [reason]\``);
-    if (member.id === message.author.id || member.id === message.guild.ownerId || isStaffMember(member) || !member.kickable) {
-      return message.reply("❌ I cannot kick this user. They are staff or hold a higher role.");
-    }
-
-    const reason = args.slice(1).join(" ") || "No reason specified";
-
-    try {
-      const embed = new EmbedBuilder()
-        .setTitle("👢 User Kicked")
-        .setColor(0xef4444)
-        .addFields(
-          { name: "User", value: `${member.user.tag}`, inline: true },
-          { name: "Moderator", value: `${message.author.tag}`, inline: true },
-          { name: "Reason", value: reason, inline: false }
-        )
-        .setTimestamp();
-      
-      await member.send({ embeds: [embed] }).catch(() => null);
-      await member.kick(reason);
-
-      if (!data.modStats[message.author.id]) {
-        data.modStats[message.author.id] = { warns: 0, mutes: 0, kicks: 0, bans: 0 };
-      }
-      data.modStats[message.author.id].kicks++;
-      saveData();
-      await sendModLog(embed);
-
-      return message.reply(`👢 **Kicked** ${member.user.tag}`);
-    } catch (err) {
-      console.error("Kick error:", err);
-      return message.reply("❌ A structural error occurred while executing the kick.");
-    }
-  }
-
-  if (command === "ban") {
-    const { PermissionFlagsBits } = require("discord.js");
-    
-    const isCustomMod = typeof canBanUsers === "function" && canBanUsers(message);
-    const isHardAdmin = message.member.permissions.has(PermissionFlagsBits.Administrator);
-
-    if (!isCustomMod && !isHardAdmin) {
-      return message.reply("❌ Only admin+ can ban.");
-    }
-    
-    const member = await findTargetMember(message, args);
-    if (!member) return message.reply(`Usage: \`${prefix}ban @user [reason]\``);
-    if (!member.bannable) return message.reply("❌ I cannot ban this member (higher roles or missing permissions).");
-
-    const reason = args.slice(1).join(" ") || "No reason specified";
-
-  const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
-
-try {
-      const banDmEmbed = new EmbedBuilder()
-        .setTitle("🔨 You Have Been Banned")
-        .setColor(0xef4444)
-        .setDescription(`You have been permanently banned from **${message.guild.name}**.`)
-        .addFields(
-          { name: "📌 Reason", value: `> ${reason}`, inline: false },
-          { name: "🛡️ Moderator", value: `${message.author.tag}`, inline: true },
-          { name: "⚖️ Appeal Information", value: `If you wish to appeal this ban, click the button below to fill out an appeal questionnaire.`, inline: false }
-        )
-        .setFooter({ text: "Don Don Moderation Systems", iconURL: message.guild.iconURL({ dynamic: true }) })
-        .setTimestamp();
-
-      // Create an interactive button that triggers the modal
-      const appealRow = new ActionRowBuilder()
-        .addComponents(
-          new ButtonBuilder()
-            .setCustomId('open_appeal_modal')
-            .setLabel('Appeal Ban')
-            .setStyle(ButtonStyle.Primary)
-        );
-
-      await member.send({ embeds: [banDmEmbed], components: [appealRow] }).catch(() => null);
-
-      await member.ban({ 
-        deleteMessageSeconds: 604800, 
-        reason: reason 
-      });
-
-      if (!data.modStats[message.author.id]) {
-        data.modStats[message.author.id] = { warns: 0, mutes: 0, kicks: 0, bans: 0 };
-      }
-      data.modStats[message.author.id].bans++;
-      saveData();
-
-      const logEmbed = new EmbedBuilder()
-        .setTitle("🔨 Member Banned & Cleared")
-        .setColor(0xef4444)
-        .addFields(
-          { name: "User", value: `${member.user.tag} (${member.id})`, inline: true },
-          { name: "Moderator", value: `${message.author.tag}`, inline: true },
-          { name: "Reason", value: reason, inline: false },
-          { name: "Action Taken", value: "Banned permanently + 7 days of message history deleted.", inline: false }
-        )
-        .setTimestamp();
-      
-      await sendModLog(logEmbed, BAN_TARGET_CHANNEL_ID, `<@&${ADMIN_APPEAL_ROLE_ID}>`);
-
-      return message.reply(`🔨 **Banned** ${member.user.tag} and wiped their recent messages.`);
-    } catch (err) {
-      console.error("Ban error:", err);
-      return message.reply("❌ Failed to process server ban configuration.");
-    }
-  }
-
-  if (command === "softban") {
-    if (!canBanUsers(message)) return message.reply("❌ Only admin+ can softban.");
-    const member = await findTargetMember(message, args);
-    if (!member) return message.reply(`Usage: \`${prefix}softban @user [reason]\``);
-    if (!member.bannable) return message.reply("❌ I cannot softban this member.");
-
-    const reason = args.slice(1).join(" ") || "Raid/Spam cleanup";
-
-    try {
-      await member.ban({ 
-        deleteMessageSeconds: 604800, 
-        reason: `[Softban] ${reason}` 
-      });
-      await message.guild.members.unban(member.id, "Softban completion (unban)").catch(() => null);
-
-      if (!data.modStats[message.author.id]) {
-        data.modStats[message.author.id] = { warns: 0, mutes: 0, kicks: 0, bans: 0 };
-      }
-      data.modStats[message.author.id].kicks++; 
-      saveData();
-
-      const embed = new EmbedBuilder()
-        .setTitle("🛡️ Member Softbanned")
-        .setColor(0x3b82f6)
-        .addFields(
-          { name: "User", value: `${member.user.tag} (${member.id})`, inline: true },
-          { name: "Moderator", value: `${message.author.tag}`, inline: true },
-          { name: "Reason", value: reason, inline: false },
-          { name: "Action Taken", value: "Kicked from server + 7 days of message history wiped.", inline: false }
-        )
-        .setTimestamp();
-      await sendModLog(embed, BAN_TARGET_CHANNEL_ID);
-
-      return message.reply(`🛡️ **Softbanned** ${member.user.tag} (Messages wiped, user kicked).`);
-    } catch (err) {
-      console.error("Softban error:", err);
-      return message.reply("❌ Failed to finish target account softban.");
-    }
-  }
-
-  if (command === "unban") {
-    if (!canBanUsers(message)) return message.reply("❌ Only admin+ can unban.");
-    const userId = args[0];
-    if (!userId) return message.reply(`Usage: \`${prefix}unban USER_ID [reason]\``);
-
-    const reason = args.slice(1).join(" ") || "No reason specified";
-    try {
-      await message.guild.members.unban(userId, reason);
-      return message.reply(`✅ Successfully unbanned \`${userId}\``);
-    } catch (err) {
-      console.error("UNBAN ERROR:", err);
-      return message.reply(`❌ Failed to unban user ID.\n\`${err.message}\``);
-    }
-  }
-
-  if (command === "purge") {
-    if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    if (!message.guild.members.me.permissions.has(PermissionsBitField.Flags.ManageMessages)) {
-      return message.reply("❌ I need Manage Messages permission.");
-    }
-
-    if (!args[0]) {
-      const helpReply = await message.reply(
-        `💡 **Usage:**\n` +
-        `• \`${prefix}purge [1-100]\` — Delete recent messages\n` +
-        `• \`${prefix}purge @user [1-100]\` — Delete messages from a specific user\n` +
-        `• \`${prefix}purge bots [1-100]\` — Delete messages sent by bots\n` +
-        `• \`${prefix}purge links [1-100]\` — Delete messages containing links`
-      );
-      deleteAfter(message, 5000);
-      deleteAfter(helpReply, 5000);
-      return true;
-    }
-
-    await message.delete().catch(() => null);
-
-    let targetMember = null;
-    let targetType = "all";
-    let amountInput = null;
-
-    if (!isNaN(args[0])) {
-      amountInput = args[0];
-      targetType = "all";
-    } else if (["bot", "bots"].includes(args[0].toLowerCase())) {
-      targetType = "bots";
-      amountInput = args[1];
-    } else if (["link", "links", "url"].includes(args[0].toLowerCase())) {
-      targetType = "links";
-      amountInput = args[1];
-    } else {
-      targetMember = await findTargetMember(message, args).catch(() => null);
-      if (targetMember) {
-        targetType = "user";
-        amountInput = args[1];
-      } else {
-        const errReply = await message.channel.send(`❌ Invalid usage! Please provide a valid number, user, or filter.`);
-        return deleteAfter(errReply, 5000);
-      }
-    }
-
-    const amount = parseInt(amountInput, 10);
-    if (!Number.isInteger(amount) || amount < 1 || amount > 100) {
-      const errReply = await message.channel.send(`❌ Please specify a valid number between 1 and 100.`);
-      return deleteAfter(errReply, 5000);
-    }
-
-    try {
-      const fetched = await message.channel.messages.fetch({ limit: 100 });
-      let messagesToDelete = [];
-
-      if (targetType === "user" && targetMember) {
-        messagesToDelete = fetched.filter(m => m.author.id === targetMember.id).first(amount);
-      } else if (targetType === "bots") {
-        messagesToDelete = fetched.filter(m => m.author.bot).first(amount);
-      } else if (targetType === "links") {
-        const linkRegex = /(https?:\/\/[^\s]+)/gi;
-        messagesToDelete = fetched.filter(m => linkRegex.test(m.content)).first(amount);
-      } else {
-        messagesToDelete = fetched.first(amount);
-      }
-
-      const targetArray = Array.from(messagesToDelete.values ? messagesToDelete.values() : messagesToDelete);
-
-      if (!targetArray || targetArray.length === 0) {
-        const errReply = await message.channel.send("❌ No matching messages found or they are older than 14 days.");
-        return deleteAfter(errReply, 5000);
-      }
-
-      const deleted = await message.channel.bulkDelete(targetArray, true).catch((err) => {
-        console.error("Bulk delete execution error:", err);
-        return null;
-      });
-
-      if (!deleted || deleted.size === 0) {
-        const errReply = await message.channel.send("❌ Could not delete messages. They might be older than 14 days.");
-        return deleteAfter(errReply, 5000);
-      }
-
-      let label = "**all** messages";
-      if (targetType === "user" && targetMember) label = `messages from ${targetMember.user.tag}`;
-      if (targetType === "bots") label = "bot messages";
-      if (targetType === "links") label = "messages containing links";
-
-      const successReply = await message.channel.send(`✅ Successfully purged **${deleted.size}** ${label}.`);
-      deleteAfter(successReply, 5000);
-      return true;
-
-    } catch (err) {
-      console.error("Purge Error:", err);
-      const errReply = await message.channel.send("❌ An error occurred while purging messages.");
-      return deleteAfter(errReply, 5000);
-    }
-  }
-  
-  if (command === "temprole") {
-    if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    if (!message.guild.members.me.permissions.has(PermissionsBitField.Flags.ManageRoles)) {
-      return message.reply("❌ I need Manage Roles permission.");
-    }
-
-    const member = await findTargetMember(message, args);
-    if (!member) return message.reply(`Usage: \`${prefix}temprole @user [duration] [role name]\` (e.g., \`${prefix}temprole @user 7d Premium\`)`);
-
-    const durationText = args[1];
-    const durationMs = parseDuration(durationText);
-    if (!durationMs) return message.reply("❌ Invalid duration format. Use formatting like `1h`, `12h`, `3d`, or `7d`.");
-
-    const roleQuery = args.slice(2).join(" ").trim();
-    if (!roleQuery) return message.reply("❌ Please specify the role name or ID to grant.");
-
-    const role = message.guild.roles.cache.find(r => r.id === roleQuery || r.name.toLowerCase() === roleQuery.toLowerCase());
-    if (!role) return message.reply(`❌ Could not find a role matching \`${roleQuery}\`.`);
-    if (role.managed) return message.reply("❌ I cannot manage an integration role.");
-    if (role.position >= message.guild.members.me.roles.highest.position) {
-      return message.reply("❌ That role is higher than or equal to my highest role.");
-    }
-    if (role.position >= message.member.roles.highest.position) {
-      return message.reply("❌ You cannot give a role equal to or higher than your highest role.");
-    }
-
-    try {
-      await member.roles.add(role, `Temp role assigned by ${message.author.tag} for ${durationText}`);
-
-      const expiryTimestamp = Date.now() + durationMs;
-      
-      data.tempRoles = data.tempRoles.filter(r => !(r.userId === member.id && r.roleId === role.id));
-      
-      data.tempRoles.push({
-        userId: member.id,
-        roleId: role.id,
-        expiry: expiryTimestamp
-      });
-      saveData();
-
-      return message.reply(`⏳ Added temporary role **${role.name}** to ${member.user.tag} for **${durationText}** (No Pings).`);
-    } catch (err) {
-      console.error(err);
-      return message.reply("❌ Failed to assign temporary role configuration.");
-    }
+    return message.reply(`✅ Prefix updated to \`${np}\``);
   }
 
   if (command === "bl" || command === "blacklist") {
     if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    const word = args.join(" ").trim().toLowerCase();
-    if (!word) return message.reply(`Usage: \`${prefix}bl word\``);
-    if (CORE_BLACKLIST.includes(word) || data.words.includes(word)) {
-      return message.reply(`⚠️ \`${word}\` is already blacklisted.`);
-    }
-
-    data.words.push(word);
-    saveData();
-    return message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle("🚫 Word Blacklisted")
-          .setColor(0xef4444)
-          .setDescription(`Added \`${word}\` to the blacklist.`)
-          .setFooter({ text: "AutoMod updated" })
-          .setTimestamp()
-      ]
-    });
+    const w = args.join(" ").trim().toLowerCase();
+    if (!w) return message.reply(`Usage: \`${prefix}bl word\``);
+    if (!data.words.includes(w)) { data.words.push(w); saveData(); }
+    return message.reply(`🚫 Added \`${w}\` to blacklist.`);
   }
-
   if (command === "unbl" || command === "unblacklist") {
     if (!canManageGuild(message)) return message.reply("❌ No permission.");
-    const word = args.join(" ").trim().toLowerCase();
-    if (!word) return message.reply(`Usage: \`${prefix}unbl word\``);
-    if (CORE_BLACKLIST.includes(word)) {
-      return message.reply(`❌ \`${word}\` is protected and cannot be removed.`);
-    }
-
-    const before = data.words.length;
-    data.words = data.words.filter(w => w !== word);
+    const w = args.join(" ").trim().toLowerCase();
+    if (CORE_BLACKLIST.includes(w)) return message.reply("❌ Protected word.");
+    data.words = data.words.filter((x) => x !== w);
     saveData();
-
-    if (before === data.words.length) {
-      return message.reply(`⚠️ \`${word}\` was not found in blacklist.`);
-    }
-
-    return message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle("✅ Word Removed")
-          .setColor(0x22c55e)
-          .setDescription(`Removed \`${word}\` from the blacklist.`)
-          .setFooter({ text: "AutoMod updated" })
-          .setTimestamp()
-      ]
-    });
+    return message.reply(`✅ Removed \`${w}\`.`);
   }
-
-  if (command === "ar" || command === "autoresponder" || command === "autoresp") {
-    const arCommand = require("./commands/ar.js");
-    if (arCommand && typeof arCommand.execute === "function") {
-      return arCommand.execute(message, args, prefix, getGuildData, saveData);
-    }
-  }
-
   if (command === "words") {
-    const allWords = [...new Set([...CORE_BLACKLIST, ...data.words])];
-    return message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle("🚫 Blacklisted Words")
-          .setColor(0x5865f2)
-          .setDescription(allWords.map(w => `\`${w}\``).join(", ").slice(0, 4000))
-          .setFooter({ text: `${allWords.length} word(s) blocked` })
-      ]
-    });
+    const all = [...new Set([...CORE_BLACKLIST, ...data.words])];
+    return message.reply(all.map((w) => `\`${w}\``).join(", ").slice(0, 1950) || "None");
   }
 
-  if (command === "modstats") {
-    const member = (await findTargetMember(message, args)) || message.member;
-    const stats = data.modStats[member.id] || { warns: 0, mutes: 0, kicks: 0, bans: 0 };
-    const embed = new EmbedBuilder()
-      .setTitle(`📊 Mod Stats • ${member.user.tag}`)
-      .setColor(0x5865f2)
-      .addFields(
-        { name: "⚠️ Warns", value: String(stats.warns || 0), inline: true },
-        { name: "🔇 Mutes", value: String(stats.mutes || 0), inline: true },
-        { name: "👢 Kicks", value: String(stats.kicks || 0), inline: true },
-        { name: "🔨 Bans", value: String(stats.bans || 0), inline: true }
-      )
-      .setTimestamp();
-    return message.reply({ embeds: [embed] });
-  }
-
-  if (command === "snipe") {
-    if (args[0]?.toLowerCase() === "on") {
-      if (!canManageGuild(message)) return message.reply("❌ No permission.");
-      data.snipeEnabled = true;
-      saveData();
-      return message.reply("✅ Snipe logging enabled for this server.");
+  if (command === "snipe" || command === "snipes") {
+    if (!data.snipeEnabled) return message.reply("❌ Snipe is disabled.");
+    const list = data.snipes?.[message.channel.id] || [];
+    if (!list.length) return message.reply("ℹ️ No deleted messages here.");
+    if (command === "snipes") {
+      return message.reply({ embeds: [new EmbedBuilder().setTitle(`📌 Snipes in #${message.channel.name}`).setColor(0x5865f2).setDescription(list.map((s, i) => `**${i + 1}.** <@${s.authorId}> • <t:${Math.floor(s.deletedAt / 1000)}:R>\n└ ${s.content}`).join("\n\n"))] });
     }
-
-    if (args[0]?.toLowerCase() === "off") {
-      if (!canManageGuild(message)) return message.reply("❌ No permission.");
-      data.snipeEnabled = false;
-      saveData();
-      return message.reply("❌ Snipe logging disabled.");
-    }
-
-    if (!data.snipeEnabled) {
-      return message.reply("❌ Snipe is currently disabled on this server.");
-    }
-
-    const currentChannelSnipes = data.snipes?.[message.channel.id];
-
-    if (!currentChannelSnipes || !currentChannelSnipes.length) {
-      return message.reply(`ℹ️ There are no recently deleted messages logged in <#${message.channel.id}>.`);
-    }
-
-    const index = parseInt(args[0], 10) || 1;
-    const snipe = currentChannelSnipes[index - 1];
-
-    if (!snipe) {
-      return message.reply(`⚠️ Only ${currentChannelSnipes.length} deleted message(s) stored for <#${message.channel.id}>.`);
-    }
-
-    const embed = new EmbedBuilder()
-      .setTitle(`📌 Sniped Message #${index} in #${message.channel.name}`)
-      .setColor(0x5865f2)
-      .addFields(
-        { name: "Author", value: `<@${snipe.authorId}>`, inline: true },
-        { name: "Deleted", value: `<t:${Math.floor(snipe.deletedAt / 1000)}:R>`, inline: true },
-        { name: "Message Content", value: snipe.content.slice(0, 1024) }
-      )
-      .setFooter({ text: `Showing ${index}/${currentChannelSnipes.length} stored snipes for this channel` });
-
-    return message.reply({ embeds: [embed] });
-  }
-
-  if (command === "snipes") {
-    if (!data.snipeEnabled) {
-      return message.reply("❌ Snipe is currently disabled.");
-    }
-
-    const currentChannelSnipes = data.snipes?.[message.channel.id];
-
-    if (!currentChannelSnipes || !currentChannelSnipes.length) {
-      return message.reply(`ℹ️ There are no recently deleted messages logged in <#${message.channel.id}>.`);
-    }
-
-    const embed = new EmbedBuilder()
-      .setTitle(`📌 Recent Deleted Messages in #${message.channel.name}`)
-      .setColor(0x5865f2)
-      .setDescription(
-        currentChannelSnipes
-          .slice(0, 5)
-          .map((s, i) => `**${i + 1}.** <@${s.authorId}> • <t:${Math.floor(s.deletedAt / 1000)}:R>\n└ ${s.content}`)
-          .join("\n\n")
-      )
-      .setFooter({ text: `${currentChannelSnipes.length} deleted message(s) logged for this channel` });
-
-    return message.reply({ embeds: [embed] });
-  }
-
-  if (command === "role") {
-    return handleRoleCommand(message, args);
+    const s = list[(parseInt(args[0], 10) || 1) - 1] || list[0];
+    return message.reply({ embeds: [new EmbedBuilder().setTitle(`📌 Sniped in #${message.channel.name}`).setColor(0x5865f2).addFields({ name: "Author", value: `<@${s.authorId}>`, inline: true }, { name: "Content", value: s.content.slice(0, 1024) })] });
   }
 
   if (command === "help") {
     if (!canManageGuild(message)) {
-      const reply = await message.reply("❌ The help command is restricted to server staff.");
-      deleteAfter(reply, 5000);
+      const r = await message.reply("❌ Staff only.");
+      deleteAfter(r, 5000);
       deleteAfter(message, 5000);
       return true;
     }
-
-    const totalCustomCmds = data.customCommands ? Object.keys(data.customCommands).length : 0;
-
-    const pageOverview = new EmbedBuilder()
-      .setColor(0x2b2d31)
-      .setTitle("🔥 Don Don Command Center")
-      .setDescription(
-        `Welcome to the **Don Don** server management bot!\n` +
-        `Current Prefix: \`${prefix}\`\n\n` +
-        `Use the buttons below to browse commands by category:`
-      )
-      .addFields(
-        { name: "🛡️ Moderation & AutoMod", value: "Warnings, mutes, kicks, bans, blacklists, and staff guides.", inline: true },
-        { name: "🔒 Advanced Security", value: "Verification settings, member scans, and trust filters.", inline: true },
-        { name: "⚙️ Server & Utility", value: "Roles, tickets, channel tools, auto-responders, AFK, and analytics.", inline: true },
-        { name: "🎮 Fun & Games", value: "Marriage, adoption, polls, ships, mini-games, AI, and personalization.", inline: true }
-      )
-      .setFooter({ text: "Page 1/5 • Don Don Operations" })
-      .setTimestamp();
-
-    const pageMod = new EmbedBuilder()
-      .setColor(0x2b2d31)
-      .setTitle("🛡️ Moderation & AutoMod Commands")
-      .setDescription(`Commands reserved for staff and moderators. Prefix: \`${prefix}\``)
-      .addFields(
-        {
-          name: "🔨 Punishments & Logs",
-          value:
-            `• \`${prefix}warn @user [reason]\` — Issue a warning\n` +
-            `• \`${prefix}warnings [@user]\` — View warn history & interactive edit dropdowns!\n` +
-            `• \`${prefix}unwarn @user [id]\` — Clear specific warning by ID\n` +
-            `• \`${prefix}clearwarns @user\` — Clear ALL warnings for a user at once ✨\n` +
-            `• \`${prefix}mute @user [time] [reason]\` — Timeout user\n` +
-            `• \`${prefix}unmute @user\` — Remove timeout\n` +
-            `• \`${prefix}kick @user [reason]\` — Kick member\n` +
-            `• \`${prefix}ban @user [reason]\` — Ban member & purge msgs\n` +
-            `• \`${prefix}softban @user [reason]\` — Kick & wipe 7d msgs\n` +
-            `• \`${prefix}unban [user_id]\` — Unban user ID`
-        },
-        {
-          name: "🚫 Chat & Blacklist",
-          value:
-            `• \`${prefix}purge [1-100]\` — Bulk delete (supports \`@user\`, \`bots\`, \`links\`)\n` +
-            `• \`${prefix}bl [word]\` / \`${prefix}unbl [word]\` — Manage blacklist\n` +
-            `• \`${prefix}words\` — List blacklisted words\n` +
-            `• \`${prefix}modstats [@staff]\` — View moderator activity\n` +
-            `• \`${prefix}modlogs [@user]\` — Check recent moderation entries\n` +
-            `• \`${prefix}staffguide\` / \`${prefix}staffguidedit\` — Usage guide setup`
-        }
-      )
-      .setFooter({ text: "Page 2/5 • Moderation" })
-      .setTimestamp();
-
-    const pageSecurity = new EmbedBuilder()
-      .setColor(0x2b2d31)
-      .setTitle("🔒 Advanced Verification & Security")
-      .setDescription(`Configure server verification and anti-raid parameters. Prefix: \`${prefix}\``)
-      .addFields({
-        name: "🛡️ Verification Controls",
-        value:
-          `• \`${prefix}verify settings\` — Check current security setup\n` +
-          `• \`${prefix}verify scan @user\` — Scan account risk score\n` +
-          `• \`${prefix}verify massscan\` — Scan all unverified members\n` +
-          `• \`${prefix}verify verifiedrole [role]\` — Set verified role\n` +
-          `• \`${prefix}verify unverifiedrole [role]\` — Set unverified role\n` +
-          `• \`${prefix}verify trusteddays [days]\` — Set minimum account age threshold\n` +
-          `• \`${prefix}verify autoban [on/off]\` — Toggle auto-ban on join\n` +
-          `• \`${prefix}verify autokick [on/off]\` — Toggle auto-kick on join`
-      })
-      .setFooter({ text: "Page 3/5 • Security" })
-      .setTimestamp();
-
-const pageUtility = new EmbedBuilder()
-      .setColor(0x2b2d31)
-      .setTitle("⚙️ Utility, Roles & Tools")
-      .setDescription(`General tools, administration, and member commands. Prefix: \`${prefix}\``)
-      .addFields(
-        {
-          name: "👤 Role, Channel Management",
-          value:
-            `• \`${prefix}role @user [role]\` — Toggle user role\n` +
-            `• \`${prefix}temprole @user [time] [role]\` — Give temporary role\n` +
-            `• \`${prefix}rolecreate [name] [hex]\` — Create a new role\n` +
-            `• \`${prefix}roleicon @role [icon]\` — Set custom role icon\n` +
-            `• \`${prefix}reactionroles\` (or \`${prefix}rr\`) — Post interactive reaction role panel\n` +
-            `• \`${prefix}otherroles\` — Post the server special roles overview\n` +
-            `• \`${prefix}setnick @user [nick]\` — Change server nickname`
-        },
-        {
-          name: "🤖 Autoresponders & Triggers",
-          value:
-            `• \`${prefix}ar add "trigger phrase" [response]\` — Add response\n` +
-            `• \`${prefix}ar remove [trigger]\` — Delete an auto-response\n` +
-            `• \`${prefix}ar list\` — View all server auto-responses`
-        },
-        {
-          name: "🌐 Tools & System",
-          value:
-            `• \`${prefix}joininfo [@user]\` — View join rank & milestone analytics\n` +
-            `• \`${prefix}afk [reason]\` / \`${prefix}afk global\` — Set AFK status\n` +
-            `• \`${prefix}translate [lang] [text]\` — Translate message\n` +
-            `• \`${prefix}timer [time] [label]\` — Set countdown timer\n` +
-            `• \`${prefix}birthday\` / \`${prefix}bday\` — Set birthday (\`#commands\` only)\n` +
-            `• \`${prefix}snipe\` / \`${prefix}snipes\` — View deleted messages\n` +
-            `• \`${prefix}slowmode [time]\` — Channel slowmode control\n` +
-            `• \`${prefix}status\` / \`${prefix}ping\` — System health & latency`
-        }
-      )
-      .setFooter({ text: "Page 4/5 • Utility & Tools" })
-      .setTimestamp();
-
-    if (totalCustomCmds > 0) {
-      pageUtility.addFields({
-        name: "💬 Custom Commands",
-        value: Object.keys(data.customCommands).map(c => `\`${prefix}${c}\``).join(" ").slice(0, 1024)
-      });
-    }
-
-const pageFun = new EmbedBuilder()
-    .setColor(0x2b2d31)
-    .setTitle("🎮 Fun, Social & Games")
-    .setDescription(`Interactive family systems, mini-games, pet gacha, AI, and personal customization. Prefix: \`${prefix}\``)
-    .addFields(
-{
-        name: "🎰 Pet Gacha Arcade, Trading & Leaderboards",
-        value:
-          `• \`${prefix}crates\` — Interactive gacha arcade (5 crates, fuse, coin flip & cash-out)\n` +
-          `• \`${prefix}pets\` (\`${prefix}inv\`) — View collected pets, mutations & locked favorites\n` +
-          `• \`${prefix}index [page]\` (\`${prefix}dex\`) — Permanent pet index (stays saved after selling)\n` +
-          `• \`${prefix}fuse\` — Combine 3 duplicate pets into 1 higher-tier pet\n` +
-          `• \`${prefix}gamble [1-500]\` (\`${prefix}flip\`) — Double-or-nothing DON coin flip\n` +
-          `• \`${prefix}lock [num]\` — Lock/unlock a pet so \`${prefix}sellall\` & \`${prefix}fuse\` skip it\n` +
-          `• \`${prefix}sell [num]\` / \`${prefix}sellall\` — Sell one pet or all unlocked pets for DON\n` +
-          `• \`${prefix}trade @user\` — Trade pets with another server member\n` +
-          `• \`${prefix}lb [don|rbx|pets|index]\` — 4-page server leaderboard\n` +
-          `• \`${prefix}msg\` — Check DON balance, fun Robux (\`50 DON = 1 R$\`) & message stats`
-      },
-      {
-        name: "💍 Family & Relationships",
-        value:
-          `• \`${prefix}marry @user [ring]\` — Propose to a server member\n` +
-          `• \`${prefix}divorce [@user]\` — End a marriage\n` +
-          `• \`${prefix}marriages\` — View server marriages\n` +
-          `• \`${prefix}ship @user1 [@user2]\` — Calculate love compatibility\n` +
-          `• \`${prefix}adopt @user\` — Adopt a child into your family\n` +
-          `• \`${prefix}disown @user\` — Disown a child\n` +
-          `• \`${prefix}family [@user]\` — View family tree`
-      },
-      {
-        name: "🎲 Games, Polls & Giveaways",
-        value:
-          `• \`/giveaway\` — Host an advanced custom giveaway with role filters\n` +
-          `• \`${prefix}poll "Question?" "Opt1" "Opt2" [--multi]\` — Create an interactive poll\n` +
-          `• \`${prefix}8ball [question]\` — Ask the magic 8-ball\n` +
-          `• \`${prefix}coinflip\` — Flip a coin (Heads or Tails)\n` +
-          `• \`${prefix}roll [max]\` — Roll a random number (1-100)\n` +
-          `• \`${prefix}rps [rock/paper/scissors]\` — Play Rock Paper Scissors\n` +
-          `• \`${prefix}auction\` — Server auction & bidding engine`
-      },
-      {
-        name: "🎨 AI & Personalization",
-        value:
-          `• \`${prefix}ai [prompt]\` — Chat with the OpenAI bot engine\n` +
-          `• \`${prefix}customcolor\` / \`${prefix}color\` — Personal role color studio\n` +
-          `• \`${prefix}tz [zone]\` — Set or check personal timezone`
-      }
-    )
-    .setFooter({ text: "Page 5/5 • Fun & Games" })
-    .setTimestamp();
-
-    const pages = [pageOverview, pageMod, pageSecurity, pageUtility, pageFun];
-    let currentPage = 0;
-
-    const generateButtons = (page) => {
-      return new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId("help_home").setLabel("🏠 Overview").setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
-        new ButtonBuilder().setCustomId("help_mod").setLabel("🛡️ Moderation").setStyle(ButtonStyle.Danger).setDisabled(page === 1),
-        new ButtonBuilder().setCustomId("help_security").setLabel("🔒 Security").setStyle(ButtonStyle.Primary).setDisabled(page === 2),
-        new ButtonBuilder().setCustomId("help_utility").setLabel("⚙️ Utility").setStyle(ButtonStyle.Success).setDisabled(page === 3),
-        new ButtonBuilder().setCustomId("help_fun").setLabel("🎮 Fun & Games").setStyle(ButtonStyle.Primary).setDisabled(page === 4)
-      );
-    };
-    
-    const helpMsg = await message.reply({
-      embeds: [pages[currentPage]],
-      components: [generateButtons(currentPage)]
+    const pages = buildHelpPages(prefix, Object.keys(data.customCommands || {}).length);
+    let page = 0;
+    const row = (p) => new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId("help_home").setLabel("🏠 Overview").setStyle(ButtonStyle.Secondary).setDisabled(p === 0),
+      new ButtonBuilder().setCustomId("help_mod").setLabel("🛡️ Moderation").setStyle(ButtonStyle.Danger).setDisabled(p === 1),
+      new ButtonBuilder().setCustomId("help_security").setLabel("🔒 Security").setStyle(ButtonStyle.Primary).setDisabled(p === 2),
+      new ButtonBuilder().setCustomId("help_utility").setLabel("⚙️ Utility").setStyle(ButtonStyle.Success).setDisabled(p === 3),
+      new ButtonBuilder().setCustomId("help_fun").setLabel("🎮 Fun & Games").setStyle(ButtonStyle.Primary).setDisabled(p === 4)
+    );
+    const helpMsg = await message.reply({ embeds: [pages[0]], components: [row(0)] });
+    const collector = helpMsg.createMessageComponentCollector({ filter: (i) => i.user.id === message.author.id, time: 90000 });
+    collector.on("collect", (i) => {
+      page = { help_home: 0, help_mod: 1, help_security: 2, help_utility: 3, help_fun: 4 }[i.customId] ?? 0;
+      i.update({ embeds: [pages[page]], components: [row(page)] }).catch(() => null);
     });
-
-    const collector = helpMsg.createMessageComponentCollector({
-      filter: (i) => i.user.id === message.author.id,
-      time: 90000
-    });
-
-    collector.on("collect", async (interaction) => {
-      if (interaction.customId === "help_home") currentPage = 0;
-      else if (interaction.customId === "help_mod") currentPage = 1;
-      else if (interaction.customId === "help_security") currentPage = 2;
-      else if (interaction.customId === "help_utility") currentPage = 3;
-      else if (interaction.customId === "help_fun") currentPage = 4;
-
-      await interaction.update({
-        embeds: [pages[currentPage]],
-        components: [generateButtons(currentPage)]
-      });
-    });
-
-    collector.on("end", async () => {
-      const disabledRow = new ActionRowBuilder().addComponents(
-        generateButtons(currentPage).components.map(button =>
-          ButtonBuilder.from(button).setDisabled(true)
-        )
-      );
-
-      await helpMsg.edit({ components: [disabledRow] }).catch(() => null);
-    });
-
+    collector.on("end", () => helpMsg.edit({ components: [new ActionRowBuilder().addComponents(row(page).components.map((b) => ButtonBuilder.from(b).setDisabled(true)))] }).catch(() => null));
     return true;
   }
 
   return false;
 }
 
-// ================= TEMPORARY ROLE EXPIRATION ENGINE =================
-async function processExpiredTempRoles(client) {
+async function processExpiredTempRoles(discordClient) {
   const now = Date.now();
-  for (const guildId in store) {
-    const guildData = store[guildId];
-    if (!guildData.tempRoles || !guildData.tempRoles.length) continue;
-
-    const remainingTempRoles = [];
-    let dataChanged = false;
-
-    for (const record of guildData.tempRoles) {
-      if (now >= record.expiry) {
-        dataChanged = true;
-        try {
-          const guild = await client.guilds.fetch(guildId).catch(() => null);
-          if (!guild) continue;
-
-          const member = await guild.members.fetch(record.userId).catch(() => null);
-          const role = await guild.roles.fetch(record.roleId).catch(() => null);
-
-          if (member && role && member.roles.cache.has(role.id)) {
-            await member.roles.remove(role, "Temporary role duration expired.");
-            console.log(`[TEMPROLE] Removed ${role.name} from ${member.user.tag}.`);
-          }
-        } catch (err) {
-          console.error("[TEMPROLE ERROR] Failed to process expiration:", err);
-        }
-      } else {
-        remainingTempRoles.push(record);
-      }
+  for (const [guildId, guildData] of Object.entries(store)) {
+    if (!guildData.tempRoles?.length) continue;
+    const kept = [];
+    let changed = false;
+    for (const r of guildData.tempRoles) {
+      if (now < r.expiry) { kept.push(r); continue; }
+      changed = true;
+      const guild = await discordClient.guilds.fetch(guildId).catch(() => null);
+      const member = guild && await guild.members.fetch(r.userId).catch(() => null);
+      const role = guild && await guild.roles.fetch(r.roleId).catch(() => null);
+      if (member && role && member.roles.cache.has(role.id)) await member.roles.remove(role, "Temp role expired").catch(() => null);
     }
-
-    if (dataChanged) {
-      store[guildId].tempRoles = remainingTempRoles;
-      saveData();
-    }
+    if (changed) { guildData.tempRoles = kept; saveData(); }
   }
 }
 
-// ================= 30-DAY ROLLING WARNING EXPIRATION ENGINE =================
-const WARN_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
-const WARN_EXPIRY_LOG_CHANNEL_ID = "1492845794192134245";
-
-async function processExpiredWarnings(client) {
+async function processExpiredWarnings() {
   const now = Date.now();
-
-  for (const guildId in store) {
-    const guildData = store[guildId];
-    if (!guildData?.warnings || typeof guildData.warnings !== "object") continue;
-
-    let dataChanged = false;
-
-    for (const [userId, userWarns] of Object.entries(guildData.warnings)) {
-      if (!Array.isArray(userWarns) || userWarns.length === 0) continue;
-
-      const latestTimestamp = userWarns.reduce((maxTs, w) => {
-        const parsed = w?.date ? new Date(w.date).getTime() : 0;
-        return Number.isFinite(parsed) && parsed > maxTs ? parsed : maxTs;
-      }, 0);
-
-      if (!latestTimestamp) continue;
-
-      if (now - latestTimestamp >= WARN_EXPIRY_MS) {
-        const clearedCount = userWarns.length;
-        const latestDateIso = new Date(latestTimestamp).toISOString();
-
+  let changed = false;
+  for (const [guildId, guildData] of Object.entries(store)) {
+    if (!guildData.warnings) continue;
+    for (const [userId, warns] of Object.entries(guildData.warnings)) {
+      if (!Array.isArray(warns) || !warns.length) continue;
+      const latest = warns.reduce((m, w) => Math.max(m, w?.date ? new Date(w.date).getTime() : 0), 0);
+      if (latest && now - latest >= WARN_EXPIRY_MS) {
         guildData.warnings[userId] = [];
-        dataChanged = true;
-
-        const embed = new EmbedBuilder()
-          .setTitle("⏳ Warnings Expired & Cleared")
-          .setColor(0x3b82f6)
-          .setDescription(
-            `Cleared **${clearedCount}** warning(s) for <@${userId}> after **30 days** with no new warnings.`
-          )
-          .addFields(
-            { name: "👤 User", value: `<@${userId}> \`(${userId})\``, inline: true },
-            { name: "🗑️ Cleared Count", value: `\`${clearedCount}\``, inline: true },
-            {
-              name: "🕒 Latest Warning",
-              value: `<t:${Math.floor(latestTimestamp / 1000)}:R> (${latestDateIso.slice(0, 10)})`,
-              inline: false
-            }
-          )
-          .setTimestamp();
-
-        await sendModLog(embed, WARN_EXPIRY_LOG_CHANNEL_ID);
+        changed = true;
+        await sendModLog(new EmbedBuilder().setTitle("⏳ Warnings Expired").setColor(0x3b82f6).setDescription(`Cleared **${warns.length}** warnings for <@${userId}>.`).setTimestamp(), getGuildModConfig(guildId).logChannelId, undefined, guildId);
       }
     }
-
-    if (dataChanged) {
-      saveData();
-    }
   }
+  if (changed) saveData();
 }
 
-// ================= BOT START =================
 async function startBot() {
   client = new Client({
-    intents: [
-      GatewayIntentBits.Guilds,
-      GatewayIntentBits.GuildMessages,
-      GatewayIntentBits.GuildMembers,
-      GatewayIntentBits.MessageContent,
-      GatewayIntentBits.DirectMessages
-    ],
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildMembers, GatewayIntentBits.MessageContent, GatewayIntentBits.DirectMessages],
     partials: [Partials.Channel]
   });
 
-  client.on("guildCreate", (guild) => {
-    botCore.resetGuild(guild.id);
-    getGuildData(guild.id);
-    console.log(`✨ Initialized clean config for server: ${guild.name} (${guild.id})`);
-  });
+  botCore.setClient?.(client);
+  client.on("guildCreate", (g) => { botCore.resetGuild?.(g.id); getGuildData(g.id); });
+  client.on("messageDelete", (m) => { if (m?.guild && !m.author?.bot) saveSnipe(m); });
 
-  client.on("messageDelete", (message) => {
-    if (message?.guild && !message.author?.bot) saveSnipe(message);
-  });
-
-  client.once("ready", async () => {
+  client.once("clientReady", async () => {
     console.log(`✅ Logged in as ${client.user.tag}!`);
     await registerSlashCommands();
-
     initTempbanScheduler(client);
-    processExpiredWarnings(client).catch(console.error);
-    const warnExpiryTimer = setInterval(() => {
-      processExpiredWarnings(client).catch(console.error);
-    }, 60 * 60 * 1000);
-    if (typeof warnExpiryTimer.unref === "function") warnExpiryTimer.unref();
-
-    processExpiredTempRoles(client);
-
-    processExpiredTempRoles(client);
-    const tempRoleTimer = setInterval(() => processExpiredTempRoles(client), 60 * 1000);
-    if (typeof tempRoleTimer.unref === "function") tempRoleTimer.unref();
-
-    try {
-      const { loadAfks } = require("./commands/afk.js");
-      if (typeof loadAfks === "function") loadAfks(store || {});
-    } catch (err) {
-      console.error("Failed to load AFK memory layers on setup:", err);
-    }
-
     initTimers(client);
-    console.log("⏰ Real-time dynamic timer system initialized.");
-
-    const bdayTimer = setInterval(() => {
-      checkBirthdays(client, getGuildData, saveData).catch(console.error);
-    }, 60 * 60 * 1000);
-    if (typeof bdayTimer.unref === "function") bdayTimer.unref();
-
-    checkBirthdays(client, getGuildData, saveData).catch(console.error);
+    await processExpiredTempRoles(client);
+    await processExpiredWarnings();
+    await checkBirthdays(client, getGuildData, saveData).catch(console.error);
+    setInterval(() => processExpiredTempRoles(client), 60000).unref?.();
+    setInterval(() => processExpiredWarnings(), 3600000).unref?.();
+    setInterval(() => checkBirthdays(client, getGuildData, saveData).catch(console.error), 3600000).unref?.();
   });
 
-  // ================= INTERACTION LISTENER =================
   client.on("interactionCreate", async (interaction) => {
     try {
       const guildId = interaction.guild?.id || null;
       const data = guildId ? getGuildData(guildId) : {};
-      const coreCfg = guildId ? botCore.getGuild(guildId) : null;
-      const currentPrefix = coreCfg?.prefix || data.prefix || DEFAULT_PREFIX;
+      const modCfg = guildId ? getGuildModConfig(guildId) : { prefix: DEFAULT_PREFIX };
+      const prefix = modCfg.prefix;
 
-      // 0. Handle Command Info Dropdowns, Buttons & Modals
       if (interaction.isStringSelectMenu() && interaction.customId === "cmdinfo_select") {
-        const selectedCategory = interaction.values[0];
-        const embed = commandInfoModule.getEmbedForCategory(selectedCategory, data, currentPrefix);
-        const components = commandInfoModule.getComponents(selectedCategory);
-
-        await interaction.update({ embeds: [embed], components }).catch(() => null);
-        return;
+        const cat = interaction.values[0];
+        return interaction.update({ embeds: [commandInfoModule.getEmbedForCategory(cat, data, prefix)], components: commandInfoModule.getComponents(cat) }).catch(() => null);
       }
-
       if (interaction.isButton() && interaction.customId === "cmdinfo_reset") {
-        const embed = commandInfoModule.getEmbedForCategory("main", data, currentPrefix);
-        const components = commandInfoModule.getComponents("main");
-
-        await interaction.update({ embeds: [embed], components }).catch(() => null);
-        return;
+        return interaction.update({ embeds: [commandInfoModule.getEmbedForCategory("main", data, prefix)], components: commandInfoModule.getComponents("main") }).catch(() => null);
       }
-
       if (interaction.isButton() && interaction.customId.startsWith("cmdinfo_edit_")) {
-        const selectedCategory = interaction.customId.replace("cmdinfo_edit_", "");
-
-        if (selectedCategory === "main") {
-          return interaction
-            .reply({
-              content: "⚠️ Please select a category from the dropdown first before adding a command!",
-              flags: 64
-            })
-            .catch(() => null);
-        }
-
-        const modal = new ModalBuilder()
-          .setCustomId(`cmdinfo_modal_${selectedCategory}`)
-          .setTitle(`Add Command to ${selectedCategory.toUpperCase()}`);
-
-        const cmdInput = new TextInputBuilder()
-          .setCustomId("cmd_name")
-          .setLabel("Command Name & Usage")
-          .setPlaceholder("e.g. Warn or warn @user")
-          .setStyle(TextInputStyle.Short)
-          .setRequired(true);
-
-        const descInput = new TextInputBuilder()
-          .setCustomId("cmd_desc")
-          .setLabel("Description / What it does")
-          .setPlaceholder("e.g. Issue official warning")
-          .setStyle(TextInputStyle.Short)
-          .setRequired(true);
-
+        const cat = interaction.customId.replace("cmdinfo_edit_", "");
+        if (cat === "main") return interaction.reply({ content: "⚠️ Select a category first.", ephemeral: true }).catch(() => null);
+        const modal = new ModalBuilder().setCustomId(`cmdinfo_modal_${cat}`).setTitle(`Add to ${cat.toUpperCase()}`);
         modal.addComponents(
-          new ActionRowBuilder().addComponents(cmdInput),
-          new ActionRowBuilder().addComponents(descInput)
+          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("cmd_name").setLabel("Command").setStyle(TextInputStyle.Short).setRequired(true)),
+          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("cmd_desc").setLabel("Description").setStyle(TextInputStyle.Short).setRequired(true))
         );
-
-        await interaction.showModal(modal).catch(() => null);
-        return;
+        return interaction.showModal(modal).catch(() => null);
       }
-
-      if (interaction.isModalSubmit() && interaction.customId.startsWith("cmdinfo_modal_")) {
-        const selectedCategory = interaction.customId.replace("cmdinfo_modal_", "");
+      if (interaction.isModalSubmit() && interaction.customId.startsWith("cmdinfo_modal_") && guildId) {
+        const cat = interaction.customId.replace("cmdinfo_modal_", "");
         await interaction.deferUpdate().catch(() => null);
-
-        const cmdVal = interaction.fields.getTextInputValue("cmd_name").replace(/^\?/, "").trim();
-        const descVal = interaction.fields.getTextInputValue("cmd_desc").trim();
-
-        if (!data.guideCommands) {
-          data.guideCommands = { mod: [], security: [], utility: [], auto: [], fun: [] };
-        }
-        if (!data.guideCommands[selectedCategory]) {
-          data.guideCommands[selectedCategory] = [];
-        }
-
-        data.guideCommands[selectedCategory].push({ cmd: cmdVal, desc: descVal });
+        data.guideCommands = data.guideCommands || { mod: [], security: [], utility: [], auto: [], fun: [] };
+        data.guideCommands[cat] = data.guideCommands[cat] || [];
+        data.guideCommands[cat].push({ cmd: interaction.fields.getTextInputValue("cmd_name").replace(/^\?/, "").trim(), desc: interaction.fields.getTextInputValue("cmd_desc").trim() });
         saveData();
-
-        const updatedEmbed = commandInfoModule.getEmbedForCategory(selectedCategory, data, currentPrefix);
-        const components = commandInfoModule.getComponents(selectedCategory);
-
-        await interaction.editReply({ embeds: [updatedEmbed], components }).catch(() => null);
-        return;
+        return interaction.editReply({ embeds: [commandInfoModule.getEmbedForCategory(cat, data, prefix)], components: commandInfoModule.getComponents(cat) }).catch(() => null);
       }
 
-      // 1. Handle Warning Edit Modals
-      if (interaction.isModalSubmit() && interaction.customId.startsWith("modal_edit_warn_")) {
-        if (!guildId) return;
-        const parts = interaction.customId.split("_");
-        const targetUserId = parts[3];
-        const warnId = parts[4];
-        const newReason = interaction.fields.getTextInputValue("newReasonInput").trim();
-
-        const guildData = getGuildData(guildId);
-        const warningObj = guildData.warnings?.[targetUserId]?.find((w) => w.id === warnId);
-        if (!warningObj) {
-          return await interaction.reply({ content: "❌ Specific warning ID could not be found.", ephemeral: true });
-        }
-
-        warningObj.reason = newReason || "No reason";
+      if (interaction.isModalSubmit() && interaction.customId.startsWith("modal_edit_warn_") && guildId) {
+        const [, , , uid, wid] = interaction.customId.split("_");
+        const w = getGuildData(guildId).warnings?.[uid]?.find((x) => String(x.id) === String(wid));
+        if (!w) return interaction.reply({ content: "❌ Warning not found.", ephemeral: true });
+        w.reason = interaction.fields.getTextInputValue("newReasonInput").trim() || "No reason";
         saveData();
-
-        return await interaction.reply({
-          content: `✅ Successfully updated warning case \`${warnId}\`!\n> **New Reason:** ${warningObj.reason}`,
-          ephemeral: true
-        });
+        return interaction.reply({ content: `✅ Updated warning \`${wid}\`.`, ephemeral: true });
       }
 
-      // 2. Handle Ban Appeal Button (Opens the Modal)
       if (interaction.isButton() && interaction.customId === "open_appeal_modal") {
-        const modal = new ModalBuilder()
-          .setCustomId("ban_appeal_modal_submit")
-          .setTitle("Formal Server Ban Appeal");
-
-        const q1 = new TextInputBuilder()
-          .setCustomId("appeal_reason_why")
-          .setLabel("1. Describe the events leading up to your ban.")
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(true);
-
-        const q2 = new TextInputBuilder()
-          .setCustomId("appeal_accountability")
-          .setLabel("2. Do you acknowledge your rule violation?")
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(true);
-
-        const q3 = new TextInputBuilder()
-          .setCustomId("appeal_future_plan")
-          .setLabel("3. What will you do differently if unbanned?")
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(true);
-
+        const modal = new ModalBuilder().setCustomId("ban_appeal_modal_submit").setTitle("Formal Server Ban Appeal");
         modal.addComponents(
-          new ActionRowBuilder().addComponents(q1),
-          new ActionRowBuilder().addComponents(q2),
-          new ActionRowBuilder().addComponents(q3)
+          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("q1").setLabel("1. What happened?").setStyle(TextInputStyle.Paragraph).setRequired(true)),
+          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("q2").setLabel("2. Do you acknowledge the rule?").setStyle(TextInputStyle.Paragraph).setRequired(true)),
+          new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("q3").setLabel("3. What will change?").setStyle(TextInputStyle.Paragraph).setRequired(true))
         );
-
-        return await interaction.showModal(modal);
+        return interaction.showModal(modal);
       }
-
-      // 3. Handle Ban Appeal Modal Submission
       if (interaction.isModalSubmit() && interaction.customId === "ban_appeal_modal_submit") {
-        const answerEvents = interaction.fields.getTextInputValue("appeal_reason_why");
-        const answerAccountability = interaction.fields.getTextInputValue("appeal_accountability");
-        const answerPlan = interaction.fields.getTextInputValue("appeal_future_plan");
-
-        await interaction.reply({
-          content: "✅ Your formal ban appeal has been submitted successfully to the staff team for review!",
-          ephemeral: true
-        });
-
-        const staffChannelId = resolveLogChannelId(guildId) || FALLBACK_BAN_LOG_CHANNEL_ID;
-        if (staffChannelId) {
-          const staffChannel = await interaction.client.channels.fetch(staffChannelId).catch(() => null);
-          if (staffChannel && staffChannel.isTextBased()) {
-            const appealReviewEmbed = new EmbedBuilder()
-              .setTitle("📥 Formal Ban Appeal Received")
-              .setColor(0x3b82f6)
-              .addFields(
-                { name: "👤 Appellant User", value: `${interaction.user.tag} (\`${interaction.user.id}\`)`, inline: false },
-                { name: "📜 1. Incident Description", value: answerEvents.slice(0, 1000), inline: false },
-                { name: "🧠 2. Accountability & Reflection", value: answerAccountability.slice(0, 1000), inline: false },
-                { name: "🤝 3. Plan for Future Conduct", value: answerPlan.slice(0, 1000), inline: false }
-              )
-              .setTimestamp();
-
-            await staffChannel.send({ embeds: [appealReviewEmbed] }).catch(() => null);
-          }
-        }
-        return;
+        await interaction.reply({ content: "✅ Appeal submitted.", ephemeral: true });
+        const embed = new EmbedBuilder().setTitle("📥 Ban Appeal").setColor(0x3b82f6).addFields(
+          { name: "User", value: `${interaction.user.tag} (\`${interaction.user.id}\`)` },
+          { name: "1", value: interaction.fields.getTextInputValue("q1").slice(0, 1000) },
+          { name: "2", value: interaction.fields.getTextInputValue("q2").slice(0, 1000) },
+          { name: "3", value: interaction.fields.getTextInputValue("q3").slice(0, 1000) }
+        ).setTimestamp();
+        return sendModLog(embed, guildId ? getGuildModConfig(guildId).logChannelId : FALLBACK_LOG_CHANNEL_ID, ADMIN_APPEAL_ROLE_ID ? `<@&${ADMIN_APPEAL_ROLE_ID}>` : undefined, guildId);
       }
 
-      // 4. Handle Chat Input Slash Commands
-      if (interaction.isChatInputCommand()) {
-        if (await botCore.handleCoreSlash(interaction)) return;
+      if (!interaction.isChatInputCommand()) return;
 
-        const funSlashCommands = ["8ball", "coinflip", "roll", "rps", "ship", "shop", "marry", "divorce", "marriages", "adopt", "daily"];
-        const restrictedCh = getFunChannelId(guildId);
-        if (funSlashCommands.includes(interaction.commandName) && restrictedCh && interaction.guild) {
-          const isStaff =
-            isStaffMember(interaction.member) ||
-            interaction.member?.permissions?.has(PermissionsBitField.Flags.Administrator);
-          if (!isStaff && interaction.channelId !== restrictedCh) {
-            return await interaction.reply({
-              content: `❌ You can only use fun commands inside <#${restrictedCh}>!`,
-              ephemeral: true
-            });
-          }
+      if (interaction.commandName === "setup") {
+        if (!interaction.guild) return interaction.reply({ content: "❌ Run `/setup` inside a server.", ephemeral: true });
+        if (!interaction.member?.permissions?.has(PermissionFlagsBits.Administrator)) {
+          return interaction.reply({ content: "❌ Only Administrators can run `/setup`.", ephemeral: true });
         }
+        const g = getGuildData(interaction.guild.id);
+        const bypassRole = interaction.options.getRole("bypass_role");
+        const logChannel = interaction.options.getChannel("log_channel");
+        const funChannel = interaction.options.getChannel("fun_channel");
+        const blockInvites = interaction.options.getBoolean("block_invites");
+        const blockAllLinks = interaction.options.getBoolean("block_all_links");
+        const clearField = interaction.options.getString("clear");
 
-        if (interaction.commandName === "giveaway") {
-          return giveawayCommand.execute(interaction, getGuildData, saveData);
-        }
+        if (clearField === "bypass_role") g.moderation.bypassRoleId = "";
+        if (clearField === "log_channel") g.moderation.logChannelId = "";
+        if (clearField === "fun_channel") g.moderation.funChannelId = "";
+        if (bypassRole) g.moderation.bypassRoleId = bypassRole.id;
+        if (logChannel) g.moderation.logChannelId = logChannel.id;
+        if (funChannel) g.moderation.funChannelId = funChannel.id;
+        if (typeof blockInvites === "boolean") g.moderation.blockInvites = blockInvites;
+        if (typeof blockAllLinks === "boolean") g.moderation.blockAllLinks = blockAllLinks;
+        saveData();
 
-        if (interaction.commandName === "8ball") {
-          const q = interaction.options.getString("question");
-          const answers = [
-            "🎱 It is certain.", "🎱 Without a doubt.", "🎱 Yes - definitely.",
-            "🎱 Most likely.", "🎱 Reply hazy, try again.", "🎱 Ask again later.",
-            "🎱 Don't count on it.", "🎱 My reply is no.", "🎱 Very doubtful."
-          ];
-          const answer = answers[Math.floor(Math.random() * answers.length)];
-          return await interaction.reply({ content: `🔮 **Question:** ${q}\n${answer}` });
-        }
+        const embed = new EmbedBuilder()
+          .setTitle("🛡️ Server Setup Updated")
+          .setColor(0x5865f2)
+          .addFields(
+            { name: "Bypass Role", value: g.moderation.bypassRoleId ? `<@&${g.moderation.bypassRoleId}>` : "Not set", inline: true },
+            { name: "Log Channel", value: g.moderation.logChannelId ? `<#${g.moderation.logChannelId}>` : "Not set", inline: true },
+            { name: "Fun Channel", value: g.moderation.funChannelId ? `<#${g.moderation.funChannelId}>` : "Any channel", inline: true },
+            { name: "Block Invites", value: g.moderation.blockInvites ? "Yes" : "No", inline: true },
+            { name: "Block All Links", value: g.moderation.blockAllLinks ? "Yes" : "No", inline: true }
+          )
+          .setTimestamp();
+        return interaction.reply({ embeds: [embed], ephemeral: true });
+      }
 
-        if (interaction.commandName === "coinflip") {
-          const result = Math.random() < 0.5 ? "🪙 Heads!" : "🪙 Tails!";
-          return await interaction.reply({ content: `The coin landed on **${result}**` });
-        }
-
-        if (interaction.commandName === "roll") {
-          const max = Math.max(1, interaction.options.getInteger("max") || 100);
-          const rolled = Math.floor(Math.random() * max) + 1;
-          return await interaction.reply({ content: `🎲 You rolled a **${rolled}** (1-${max})` });
-        }
-
-        if (interaction.commandName === "rps") {
-          const userChoice = interaction.options.getString("choice");
-          const choices = ["rock", "paper", "scissors"];
-          const botChoice = choices[Math.floor(Math.random() * choices.length)];
-          const outcome =
-            userChoice === botChoice
-              ? "It's a tie! 🤝"
-              : (userChoice === "rock" && botChoice === "scissors") ||
-                (userChoice === "paper" && botChoice === "rock") ||
-                (userChoice === "scissors" && botChoice === "paper")
-              ? "You win! 🎉"
-              : "I win! 😈";
-          return await interaction.reply({ content: `🎮 You chose **${userChoice}**, I chose **${botChoice}**. ${outcome}` });
-        }
-
-        if (interaction.commandName === "ship") {
-          const user1 = interaction.options.getUser("first") || interaction.user;
-          const user2 = interaction.options.getUser("second");
-          if (!user2) {
-            return await interaction.reply({ content: "❌ Select a second user to ship!", ephemeral: true });
-          }
-          if (user1.id === user2.id) {
-            return await interaction.reply({ content: "❌ You can't ship someone with themselves!", ephemeral: true });
-          }
-
-          const id1 = BigInt(user1.id);
-          const id2 = BigInt(user2.id);
-          const percentage = Number(((id1 > id2 ? id1 + id2 : id2 + id1)) % 101n);
-          const filled = Math.round((percentage / 100) * 6);
-          const bar = "💖".repeat(filled) + "🖤".repeat(6 - filled);
-
-          const shipEmbed = new EmbedBuilder()
-            .setColor(0xff69b4)
-            .setAuthor({ name: "💘 Compatibility Check" })
-            .setDescription(`**${user1.username}** × **${user2.username}**\n**${percentage}%** \`${bar}\``);
-
-          return await interaction.reply({ embeds: [shipEmbed] });
-        }
-
-        if (interaction.commandName === "daily") {
-          const gData = getGuildData(guildId || interaction.user.id);
-          if (!gData.economy) gData.economy = {};
-          if (!gData.economy[interaction.user.id]) gData.economy[interaction.user.id] = { balance: 0, lastDaily: 0 };
-
-          const userData = gData.economy[interaction.user.id];
-          const cooldownTime = 24 * 60 * 60 * 1000;
-          const now = Date.now();
-          if (now - (userData.lastDaily || 0) < cooldownTime) {
-            const left = cooldownTime - (now - userData.lastDaily);
-            const h = Math.floor(left / 3600000);
-            const m = Math.floor((left % 3600000) / 60000);
-            return await interaction.reply({ content: `⏳ Already claimed! Come back in **${h}h ${m}m**.`, ephemeral: true });
-          }
-
-          userData.balance = (userData.balance || 0) + 1;
-          userData.lastDaily = now;
-          saveData();
-          return await interaction.reply({ content: `🎉 Claimed **1 DON**! Balance: **${userData.balance} DON**.` });
-        }
-
-        if (interaction.commandName === "shop" && typeof shopCommand?.execute === "function") {
-          const fakeMessage = {
-            author: interaction.user,
-            member: interaction.member,
-            guild: interaction.guild,
-            channel: interaction.channel,
-            reply: (payload) => interaction.reply(payload)
-          };
-          return shopCommand.execute(fakeMessage, [], currentPrefix, getGuildData, saveData, interaction);
-        }
-
-        if (["marry", "divorce", "marriages", "adopt"].includes(interaction.commandName)) {
-          await interaction.deferReply({ ephemeral: true }).catch(() => null);
-          const targetUser =
-            interaction.options.getUser("user") ||
-            interaction.options.getUser("child") ||
-            interaction.options.getUser("target") ||
-            interaction.options.getUser("spouse");
-
-          const cmdArgs = [];
-          if (targetUser) cmdArgs.push(targetUser.id);
-          const ringOpt = interaction.options.getString?.("ring");
-          if (interaction.commandName === "marry" && ringOpt) cmdArgs.push(ringOpt);
-
-          const fakeMessage = {
-            content: `${currentPrefix}${interaction.commandName} ${cmdArgs.join(" ")}`.trim(),
-            author: interaction.user,
-            member: interaction.member,
-            guild: interaction.guild,
-            channel: interaction.channel,
-            mentions: {
-              members: { first: () => (targetUser ? interaction.guild?.members?.cache?.get(targetUser.id) : null) },
-              users: { first: () => targetUser || null }
-            },
-            reply: async (payload) => {
-            
-              const body = typeof payload === "string" ? { content: payload } : payload;
-              if (interaction.deferred || interaction.replied) return interaction.editReply(body);
-              return interaction.reply({ ...body, ephemeral: true });
-            },
-            delete: async () => null
-          };
-
-          return await handleCommands(fakeMessage);
-        }
-
-if (interaction.commandName === "feedback") {
-          const modal = new ModalBuilder()
-            .setCustomId("myModal")
-            .setTitle("Feedback Form");
-
-          const favoriteInput = new TextInputBuilder()
-            .setCustomId("favoriteInput")
-            .setLabel("What's your favorite thing?")
-            .setStyle(TextInputStyle.Short);
-
-          modal.addComponents(new ActionRowBuilder().addComponents(favoriteInput));
-          return await interaction.showModal(modal);
-        }
+      if (await botCore.handleCoreSlash(interaction)) return;
+      if (interaction.commandName === "giveaway") return giveawayCommand.execute(interaction, getGuildData, saveData);
+      if (interaction.commandName === "shop") return shopCommand.execute({ author: interaction.user, member: interaction.member, guild: interaction.guild, channel: interaction.channel, reply: (p) => interaction.reply(p) }, [], prefix, getGuildData, saveData, interaction);
+      if (interaction.commandName === "8ball") return interaction.reply(`🔮 **${interaction.options.getString("question")}**\n🎱 Yes.`);
+      if (interaction.commandName === "coinflip") return interaction.reply(`🪙 **${Math.random() < 0.5 ? "Heads!" : "Tails!"}**`);
+      if (interaction.commandName === "roll") return interaction.reply(`🎲 **${Math.floor(Math.random() * Math.max(1, interaction.options.getInteger("max") || 100)) + 1}**`);
+      if (interaction.commandName === "rps") return interaction.reply(`✂️ You picked **${interaction.options.getString("choice")}**.`);
+      if (interaction.commandName === "ship") {
+        const u1 = interaction.options.getUser("first") || interaction.user;
+        const u2 = interaction.options.getUser("second");
+        if (!u2 || u1.id === u2.id) return interaction.reply({ content: "❌ Pick two different users.", ephemeral: true });
+        return interaction.reply(`💘 **${u1.username}** × **${u2.username}** — **${Number((BigInt(u1.id) + BigInt(u2.id)) % 101n)}%**`);
+      }
+      if (interaction.commandName === "daily") {
+        const g = getGuildData(guildId || interaction.user.id);
+        g.economy = g.economy || {};
+        const u = g.economy[interaction.user.id] || { balance: 0, lastDaily: 0 };
+        if (Date.now() - (u.lastDaily || 0) < 86400000) return interaction.reply({ content: "⏳ Already claimed today.", ephemeral: true });
+        u.balance += 1; u.lastDaily = Date.now(); g.economy[interaction.user.id] = u; saveData();
+        return interaction.reply(`🎉 Claimed **1 DON**! Balance: **${u.balance}**.`);
+      }
+      if (["marry", "divorce", "marriages", "adopt"].includes(interaction.commandName)) {
+        await interaction.deferReply({ ephemeral: true }).catch(() => null);
+        const target = interaction.options.getUser("user") || interaction.options.getUser("child");
+        const ring = interaction.options.getString?.("ring");
+        const fake = {
+          content: `${prefix}${interaction.commandName} ${[target?.id, ring].filter(Boolean).join(" ")}`.trim(),
+          author: interaction.user, member: interaction.member, guild: interaction.guild, channel: interaction.channel,
+          mentions: { members: { first: () => (target ? interaction.guild?.members?.cache?.get(target.id) : null) }, users: { first: () => target || null } },
+          reply: (p) => interaction.editReply(typeof p === "string" ? { content: p } : p),
+          delete: async () => null
+        };
+        return handleCommands(fake);
       }
     } catch (err) {
-      console.error("Error handling interactionCreate event:", err);
+      console.error("interactionCreate error:", err);
     }
   });
 
-  // ================= MESSAGE CREATE (DM AI + ECONOMY POINTS + AUTOMOD + STATS + AI) =================
   client.on("messageCreate", async (message) => {
     try {
       if (message.author.bot || !message.content) return;
 
-      // Private DM AI pipeline
       if (!message.guild) {
         await message.channel.sendTyping().catch(() => null);
-
-        let dmHistory = [];
-        try {
-          const fetchedMsgs = await message.channel.messages.fetch({ limit: 50 });
-          dmHistory = Array.from(fetchedMsgs.values())
-            .reverse()
-            .map((m) => ({
-              role: m.author.id === client.user.id ? "assistant" : "user",
-              content: `${m.author.username}: ${m.content}`
-            }));
-        } catch (err) {
-          console.error("Failed to fetch DM message history:", err);
-        }
-
-        const aiReply = await generateAiReply(message, message.content, dmHistory, 0).catch(() => null);
-        if (aiReply) {
-          return message.reply({
-            content: aiReply,
-            allowedMentions: { parse: [], repliedUser: true }
-          });
-        }
+        const fetched = await message.channel.messages.fetch({ limit: 30 }).catch(() => null);
+        const history = fetched ? Array.from(fetched.values()).reverse().map((m) => ({ role: m.author.id === client.user.id ? "assistant" : "user", content: `${m.author.username}: ${m.content}` })) : [];
+        const reply = await generateAiReply(message, message.content, history, 0).catch(() => null);
+        if (reply) await message.reply({ content: reply, allowedMentions: { parse: [], repliedUser: true } }).catch(() => null);
         return;
       }
 
-// ================= PER-GUILD DATA & PREFIX =================
       const data = getGuildData(message.guild.id);
-      const coreCfg = typeof botCore !== "undefined" && botCore?.getGuild
-        ? botCore.getGuild(message.guild.id)
-        : null;
-      const prefix = coreCfg?.prefix || data.prefix || DEFAULT_PREFIX;
+      const modCfg = getGuildModConfig(message.guild.id);
+      const prefix = modCfg.prefix;
 
-      // Per-guild message points earning (45s cooldown)
-      if (!data.economy) data.economy = {};
-      const userId = message.author.id;
-      if (!data.economy[userId]) {
-        data.economy[userId] = { balance: 0, coins: 0, lastDaily: 0, lastMessagePointTime: 0 };
-      }
-
-      const userData = data.economy[userId];
-      const now = Date.now();
-      const POINT_COOLDOWN = 45000;
-
-      if (now - (userData.lastMessagePointTime || 0) > POINT_COOLDOWN && message.content.trim().length > 3) {
-        userData.lastMessagePointTime = now;
-        const earnedPoints = 0.25;
-        userData.balance = (userData.balance || 0) + earnedPoints;
-        userData.coins = (userData.coins || 0) + earnedPoints;
+      data.economy = data.economy || {};
+      const econ = data.economy[message.author.id] || { balance: 0, coins: 0, lastDaily: 0, lastMessagePointTime: 0 };
+      if (Date.now() - (econ.lastMessagePointTime || 0) > 45000 && message.content.trim().length > 3) {
+        econ.lastMessagePointTime = Date.now();
+        econ.balance += 0.25; econ.coins += 0.25;
+        data.economy[message.author.id] = econ;
         saveData();
       }
 
-      // ================= PER-GUILD AFK HANDLING =================
-      if (typeof botCore.processAfkMessage === "function") {
-        await botCore.processAfkMessage(message);
-      }
-      if (typeof handleAfkMentionsAndReturn === "function") {
-        const userReturned = await handleAfkMentionsAndReturn(message, prefix, getGuildData, saveData);
-        if (userReturned) return;
-      }
+      if (typeof botCore.processAfkMessage === "function") await botCore.processAfkMessage(message);
+      if (await handleAfkMentionsAndReturn(message, prefix, getGuildData, saveData)) return;
 
-      // ================= AUTOMOD BLACKLIST & INVITE BYPASS =================
-      const inviteBypassRoleId = coreCfg?.inviteBypassRoleId || process.env.INVITE_BYPASS_ROLE_ID || "";
-      const hasBypassDiscordInvite = inviteBypassRoleId
-        ? Boolean(message.member?.roles?.cache?.has(inviteBypassRoleId))
-        : false;
-      const discordInviteRegex = /(https?:\/\/)?(www\.)?(discord\.gg|discord\.com\/invite)\/\S+/i;
-      const allowDiscordInvite = hasBypassDiscordInvite && discordInviteRegex.test(message.content);
+      const protectedHit = containsBlacklistedWord(message.content, PROTECTED_BLACKLIST);
+      if (protectedHit) { await message.delete().catch(() => null); await sendAutomodLog(message, protectedHit); return; }
 
-      const protectedWord = containsBlacklistedWord(message.content, PROTECTED_BLACKLIST);
-      if (protectedWord) {
-        await message.delete().catch(() => null);
-        await sendAutomodLog(message, protectedWord);
-        return;
-      }
-
-      if (!message.content.startsWith(prefix) && !hasBypassRole(message) && !allowDiscordInvite) {
-        const word = containsBlacklistedWord(message.content, [
-          ...CORE_BLACKLIST,
-          ...(data.words || []),
-          ...(data.blockedLinks || [])
-        ]);
-        if (word) {
+      const isInvite = /(https?:\/\/)?(www\.)?(discord\.gg|discord\.com\/invite)\/\S+/i.test(message.content);
+      const isExternalLink = /https?:\/\/\S+/i.test(message.content);
+      if (!message.content.startsWith(prefix) && !hasBypassRole(message)) {
+        const word = containsBlacklistedWord(message.content, [...CORE_BLACKLIST, ...data.words, ...data.blockedLinks]);
+        if (word || (modCfg.blockInvites && isInvite) || (modCfg.blockAllLinks && isExternalLink)) {
           await message.delete().catch(() => null);
-          await sendAutomodLog(message, word);
+          await sendAutomodLog(message, word || (isInvite ? "discord_invite" : "blocked_link"));
           return;
         }
       }
 
-      // ================= PER-GUILD AUTO-RESPONDERS =================
-      if (data.autoResponses && typeof data.autoResponses === "object") {
-        const contentLower = message.content.toLowerCase();
-        for (const [trigger, arData] of Object.entries(data.autoResponses)) {
-          if (contentLower.includes(trigger)) {
+      if (data.autoResponses) {
+        const lower = message.content.toLowerCase();
+        for (const [trigger, ar] of Object.entries(data.autoResponses)) {
+          if (lower.includes(trigger)) {
             const payload = {};
-            if (arData.text) payload.content = arData.text;
-            if (arData.image) {
-              payload.embeds = [new EmbedBuilder().setColor(0xff69b4).setImage(arData.image)];
-            }
-            if (payload.content || payload.embeds) {
-              await message.channel.send(payload).catch(() => null);
-            }
+            if (ar.text) payload.content = ar.text;
+            if (ar.image) payload.embeds = [new EmbedBuilder().setColor(0xff69b4).setImage(ar.image)];
+            if (payload.content || payload.embeds) await message.channel.send(payload).catch(() => null);
             break;
           }
         }
       }
 
-      // ================= UTC MESSAGE ACTIVITY TRACKER (CONFIGURED CHANNELS ONLY) =================
       if (Array.isArray(data.countedChannels) && data.countedChannels.includes(message.channel.id)) {
-        if (!data.messageStats) data.messageStats = {};
-        const uid = message.author.id;
-
-        const nowDate = new Date();
-        const utcYear = nowDate.getUTCFullYear();
-        const utcMonth = nowDate.getUTCMonth();
-        const utcDate = nowDate.getUTCDate();
-
-        const dateStr = `${utcYear}-${String(utcMonth + 1).padStart(2, "0")}-${String(utcDate).padStart(2, "0")}`;
-        const monthStr = `${utcYear}-${String(utcMonth + 1).padStart(2, "0")}`;
-
-        const d = new Date(Date.UTC(utcYear, utcMonth, utcDate));
-        const day = d.getUTCDay();
-        const diff = d.getUTCDate() - day + (day === 0 ? -6 : 1);
-        const monday = new Date(d.setUTCDate(diff));
-        const weekStr = monday.toISOString().split("T")[0];
-
-        if (!data.messageStats[uid]) {
-          data.messageStats[uid] = {
-            total: 0,
-            daily: { date: dateStr, count: 0 },
-            weekly: { week: weekStr, count: 0 },
-            monthly: { month: monthStr, count: 0 }
-          };
-        }
-
-        const stats = data.messageStats[uid];
-        if (stats.daily.date !== dateStr) { stats.daily.date = dateStr; stats.daily.count = 0; }
-        if (stats.weekly.week !== weekStr) { stats.weekly.week = weekStr; stats.weekly.count = 0; }
-        if (stats.monthly.month !== monthStr) { stats.monthly.month = monthStr; stats.monthly.count = 0; }
-
-        stats.total++;
-        stats.daily.count++;
-        stats.weekly.count++;
-        stats.monthly.count++;
+        data.messageStats = data.messageStats || {};
+        const d = new Date();
+        const dateStr = d.toISOString().slice(0, 10);
+        const monthStr = d.toISOString().slice(0, 7);
+        const s = data.messageStats[message.author.id] || { total: 0, daily: { date: dateStr, count: 0 }, monthly: { month: monthStr, count: 0 } };
+        if (s.daily.date !== dateStr) s.daily = { date: dateStr, count: 0 };
+        if (s.monthly.month !== monthStr) s.monthly = { month: monthStr, count: 0 };
+        s.total++; s.daily.count++; s.monthly.count++;
+        data.messageStats[message.author.id] = s;
         saveData();
       }
 
-      // ================= CHANNEL PERSONA COUNTER =================
-      if (!data.channelCounters) data.channelCounters = {};
-      if (typeof data.channelCounters[message.channel.id] !== "number") {
-        data.channelCounters[message.channel.id] = 0;
-      }
-      if (typeof data.currentPersonaIndex !== "number") data.currentPersonaIndex = 0;
+      data.channelCounters[message.channel.id] = data.channelCounters[message.channel.id] || 0;
+      data.currentPersonaIndex = data.currentPersonaIndex || 0;
+      const lower = message.content.toLowerCase();
+      const isAiCmd = lower.startsWith(`${prefix.toLowerCase()}ai`);
+      const isMentioned = message.mentions.has(client.user.id) && !message.mentions.everyone;
+      const isReplyToBot = Boolean(message.reference?.messageId && (await message.channel.messages.fetch(message.reference.messageId).catch(() => null))?.author?.id === client.user.id);
 
-      const lowerContent = message.content.toLowerCase();
-      const isAiCommand = lowerContent.startsWith(`${prefix.toLowerCase()}ai`);
-      const isStatusCommand = lowerContent.startsWith(`${prefix.toLowerCase()}status`);
-
-      let isReplyToBot = false;
-      if (message.reference?.messageId) {
-        const repliedMsg =
-          message.channel.messages.cache.get(message.reference.messageId) ||
-          (await message.channel.messages.fetch(message.reference.messageId).catch(() => null));
-        if (repliedMsg && repliedMsg.author.id === client.user.id) {
-          isReplyToBot = true;
-        }
-      }
-
-      if (!isAiCommand && !isStatusCommand && !isReplyToBot && !message.content.startsWith(prefix)) {
+      if (!isAiCmd && !isReplyToBot && !message.content.startsWith(prefix)) {
         data.channelCounters[message.channel.id]++;
         if (data.channelCounters[message.channel.id] >= 50) {
           data.channelCounters[message.channel.id] = 0;
-          data.currentPersonaIndex += 1;
+          data.currentPersonaIndex++;
           saveData();
         }
       }
 
-      // ================= COMMAND ROUTING =================
-      const wasCommand = await handleCommands(message, getGuildData);
-      if (wasCommand) return;
+      if (await handleCommands(message, getGuildData)) return;
+      if (!isAiCmd && !isReplyToBot && !isMentioned) return;
 
-      // ================= AI CHAT TRIGGER =================
-      const isBotMentioned = message.mentions.has(client.user.id) && !message.mentions.everyone;
-      if (!isAiCommand && !isReplyToBot && !isBotMentioned) return;
-
-      let triggerText = message.content;
-      if (isAiCommand) {
-        triggerText = message.content.slice(`${prefix}ai`.length).trim();
-        if (!triggerText) return message.reply(`Usage: \`${prefix}ai [your question]\``);
-      } else if (isBotMentioned) {
-        triggerText = message.content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "").trim();
-        if (!triggerText) return message.reply("Hey! How can I help you today?");
-      }
+      const prompt = isAiCmd ? message.content.slice(`${prefix}ai`.length).trim() : message.content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "").trim();
+      if (!prompt) return;
 
       await message.channel.sendTyping().catch(() => null);
-
-      // ================= REAL-TIME CHANNEL HISTORY FETCHER =================
-      let channelHistory = [];
-      try {
-        const fetchedMsgs = await message.channel.messages.fetch({ limit: 50 });
-        channelHistory = Array.from(fetchedMsgs.values())
-          .reverse()
-          .map((m) => ({
-            role: m.author.id === client.user.id ? "assistant" : "user",
-            content: `${m.author.username}: ${m.content}`
-          }));
-      } catch (err) {
-        console.error("Failed to fetch channel message history:", err);
-      }
-
-      const aiReply = await generateAiReply(
-        message,
-        triggerText,
-        channelHistory,
-        data.currentPersonaIndex || 0
-      ).catch((err) => {
-        console.error("AI reply error:", err);
-        return null;
-      });
-
-      if (aiReply) {
-        return await message.reply({
-          content: aiReply,
-          allowedMentions: { parse: [], repliedUser: true }
-        });
-      }
+      const fetched = await message.channel.messages.fetch({ limit: 30 }).catch(() => null);
+      const history = fetched ? Array.from(fetched.values()).reverse().map((m) => ({ role: m.author.id === client.user.id ? "assistant" : "user", content: `${m.author.username}: ${m.content}` })) : [];
+      const reply = await generateAiReply(message, prompt, history, data.currentPersonaIndex).catch(() => null);
+      if (reply) await message.reply({ content: reply, allowedMentions: { parse: [], repliedUser: true } }).catch(() => null);
     } catch (err) {
-      console.error("Error running inside messageCreate pipeline:", err);
+      console.error("messageCreate error:", err);
     }
   });
 
   await client.login(process.env.DISCORD_TOKEN);
 }
 
-// ================= OPTIONAL HOURLY MINI-GAME PROMO =================
-function startOptionalHourlyPromo() {
-  const generalChannelId = process.env.GENERAL_CHANNEL_ID || "";
-  const botChannelId = process.env.BOT_CHANNEL_ID || "";
-  if (!generalChannelId) return;
-
-  const timer = setInterval(async () => {
-    try {
-      const channel = await client.channels.fetch(generalChannelId).catch(() => null);
-      if (channel && channel.isTextBased()) {
-        const promoEmbed = new EmbedBuilder()
-          .setColor(0x5865f2)
-          .setTitle("🎮 Pet Crates & Trading Mini-Game!")
-          .setDescription(
-            botChannelId
-              ? `Chat to earn points! Head over to <#${botChannelId}> to spin crates, check stats, & trade rare pets using \`?crates\`, \`?msg\`, or \`?trade\`!`
-              : "Chat to earn points! Use `?crates`, `?msg`, or `?trade` to spin crates, check stats, & trade rare pets!"
-          )
-          .setFooter({ text: "Grand Regent Don • Earn points passively as you chat!" });
-
-        await channel.send({ embeds: [promoEmbed] }).catch(() => null);
-      }
-    } catch (err) {
-      console.error("Error sending hourly mini-game promo:", err);
-    }
-  }, 3600000);
-
-  if (typeof timer.unref === "function") timer.unref();
-}
-
-module.exports = { startBot };
+module.exports = { startBot, getClient: () => client };
