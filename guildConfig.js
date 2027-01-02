@@ -6,6 +6,14 @@ const DATA_FILE = process.env.DATA_FILE || path.join(VOLUME_DIR, "guild-data.jso
 const BACKUP_FILE = `${DATA_FILE}.bak`;
 const DEFAULT_PREFIX = process.env.DEFAULT_PREFIX || "?";
 
+const DEFAULT_MODERATION = Object.freeze({
+  bypassRoleId: "",
+  logChannelId: "",
+  funChannelId: "",
+  blockInvites: true,
+  blockAllLinks: false
+});
+
 function readJsonSafe(filePath) {
   try {
     if (!fs.existsSync(filePath)) return null;
@@ -21,7 +29,8 @@ function readJsonSafe(filePath) {
 let store = readJsonSafe(DATA_FILE) || readJsonSafe(BACKUP_FILE) || {};
 
 function loadStore() {
-  store = readJsonSafe(DATA_FILE) || readJsonSafe(BACKUP_FILE) || store || {};
+  const fresh = readJsonSafe(DATA_FILE) || readJsonSafe(BACKUP_FILE);
+  if (fresh) store = fresh;
   return store;
 }
 
@@ -41,56 +50,55 @@ function saveStore() {
   }
 }
 
-function getGuildStore(guildId) {
+function normalizeModeration(mod) {
+  const src = mod && typeof mod === "object" ? mod : {};
+  return {
+    bypassRoleId: String(src.bypassRoleId || "").trim(),
+    logChannelId: String(src.logChannelId || "").trim(),
+    funChannelId: String(src.funChannelId || "").trim(),
+    blockInvites: src.blockInvites !== false,
+    blockAllLinks: Boolean(src.blockAllLinks)
+  };
+}
+
+function getGuildStore(guildId, { reload = true } = {}) {
+  if (!guildId) {
+    return { prefix: DEFAULT_PREFIX, moderation: { ...DEFAULT_MODERATION } };
+  }
+  if (reload) loadStore();
+
   const key = String(guildId);
   if (!store[key] || typeof store[key] !== "object") {
     store[key] = {
       prefix: DEFAULT_PREFIX,
-      moderation: {
-        bypassRoleId: "",
-        logChannelId: "",
-        funChannelId: "",
-        blockInvites: true,
-        blockAllLinks: false
-      }
+      moderation: { ...DEFAULT_MODERATION }
     };
     saveStore();
   }
 
   const g = store[key];
-  if (!g.moderation || typeof g.moderation !== "object") {
-    g.moderation = {
-      bypassRoleId: "",
-      logChannelId: "",
-      funChannelId: "",
-      blockInvites: true,
-      blockAllLinks: false
-    };
-  } else {
-    g.moderation.bypassRoleId = String(g.moderation.bypassRoleId || "").trim();
-    g.moderation.logChannelId = String(g.moderation.logChannelId || "").trim();
-    g.moderation.funChannelId = String(g.moderation.funChannelId || "").trim();
-    g.moderation.blockInvites = g.moderation.blockInvites !== false;
-    g.moderation.blockAllLinks = Boolean(g.moderation.blockAllLinks);
-  }
+  if (!g.prefix) g.prefix = DEFAULT_PREFIX;
+  g.moderation = normalizeModeration(g.moderation);
   return g;
 }
 
 function getModerationSetup(guildId) {
-  return getGuildStore(guildId).moderation;
+  return getGuildStore(guildId, { reload: true }).moderation;
 }
 
-function updateModerationSetup(guildId, patch) {
-  const g = getGuildStore(guildId);
-  g.moderation = {
-    ...g.moderation,
-    ...patch,
-    bypassRoleId: patch.bypassRoleId !== undefined ? String(patch.bypassRoleId || "").trim() : g.moderation.bypassRoleId,
-    logChannelId: patch.logChannelId !== undefined ? String(patch.logChannelId || "").trim() : g.moderation.logChannelId,
-    funChannelId: patch.funChannelId !== undefined ? String(patch.funChannelId || "").trim() : g.moderation.funChannelId,
-    blockInvites: patch.blockInvites !== undefined ? Boolean(patch.blockInvites) : g.moderation.blockInvites,
-    blockAllLinks: patch.blockAllLinks !== undefined ? Boolean(patch.blockAllLinks) : g.moderation.blockAllLinks
-  };
+function updateModerationSetup(guildId, patch = {}) {
+  if (!guildId) return { ...DEFAULT_MODERATION };
+  loadStore();
+  const g = getGuildStore(guildId, { reload: false });
+  const next = { ...g.moderation };
+
+  if (patch.bypassRoleId !== undefined) next.bypassRoleId = String(patch.bypassRoleId || "").trim();
+  if (patch.logChannelId !== undefined) next.logChannelId = String(patch.logChannelId || "").trim();
+  if (patch.funChannelId !== undefined) next.funChannelId = String(patch.funChannelId || "").trim();
+  if (patch.blockInvites !== undefined) next.blockInvites = Boolean(patch.blockInvites);
+  if (patch.blockAllLinks !== undefined) next.blockAllLinks = Boolean(patch.blockAllLinks);
+
+  g.moderation = normalizeModeration(next);
   saveStore();
   return g.moderation;
 }
