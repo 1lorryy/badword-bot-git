@@ -1,4 +1,21 @@
-node_modules
+# Dependencies
+node_modules/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Secrets & environment
 .env
+.env.*
+!.env.example
+
+# Local / exported data snapshots
 guild-data.json
-guild-data (2).json
+guild-data*.json
+*.bak
+*.tmp
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
