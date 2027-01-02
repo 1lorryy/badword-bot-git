@@ -13,6 +13,7 @@ const {
 const roleIconCommand = require("./commands/roleicon.js");
 const customColorCommand = require("./commands/customcolor.js");
 const shopCommand = require("./commands/shop.js");
+const purchaseCommand = require("./commands/purchase.js");
 const arCommand = require("./commands/ar.js");
 const marriageCommand = require("./commands/marriage.js");
 const adoptionCommand = require("./commands/adoption.js");
@@ -37,12 +38,6 @@ const {
   Partials,
   PermissionsBitField,
   EmbedBuilder,
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
   SlashCommandBuilder,
   REST,
   Routes,
@@ -52,10 +47,10 @@ const {
 
 const VOLUME_DIR = fs.existsSync("/data") ? "/data" : __dirname;
 const DATA_FILE = process.env.DATA_FILE || path.join(VOLUME_DIR, "guild-data.json");
+const BACKUP_FILE = `${DATA_FILE}.bak`;
 
 const DEFAULT_PREFIX = process.env.DEFAULT_PREFIX || "?";
 const FALLBACK_LOG_CHANNEL_ID = process.env.LOG_CHANNEL_ID || null;
-const ADMIN_APPEAL_ROLE_ID = process.env.ADMIN_APPEAL_ROLE_ID || "";
 
 const BYPASS_ROLE_IDS = (process.env.BYPASS_ROLE_IDS || "")
   .split(",")
@@ -87,9 +82,6 @@ const CORE_BLACKLIST = [
   "penis",
   "dick",
   "idgaf",
-  "motherfuck",
-  "motherfucker",
-  "mf",
   "asshole",
   "cunt",
   "possay",
@@ -109,25 +101,39 @@ const PROTECTED_BLACKLIST = [
 
 let client;
 
-function loadData() {
+function readJsonSafe(filePath) {
   try {
-    if (!fs.existsSync(DATA_FILE)) return {};
-    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch (err) {
-    console.error("❌ Error reading data file:", err);
-    return {};
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
   }
+}
+
+function loadData() {
+  return readJsonSafe(DATA_FILE) || readJsonSafe(BACKUP_FILE) || {};
 }
 
 let store = loadData();
 
 function saveData() {
   try {
+    const serialized = JSON.stringify(store, null, 2);
     fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-    const tmpFile = `${DATA_FILE}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), "utf8");
+    const tmpFile = `${DATA_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, serialized, "utf8");
     fs.renameSync(tmpFile, DATA_FILE);
+
+    try {
+      const bakTmp = `${BACKUP_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(bakTmp, serialized, "utf8");
+      fs.renameSync(bakTmp, BACKUP_FILE);
+    } catch {
+      // Non-fatal backup write failure
+    }
   } catch (err) {
     console.error("❌ Error writing auto-save to file:", err);
   }
@@ -135,8 +141,9 @@ function saveData() {
 
 function getGuildData(guildId) {
   if (!guildId) return {};
-  if (!store[guildId]) {
-    store[guildId] = {
+  const key = String(guildId);
+  if (!store[key]) {
+    store[key] = {
       prefix: DEFAULT_PREFIX,
       words: [],
       blockedLinks: [],
@@ -160,7 +167,7 @@ function getGuildData(guildId) {
     saveData();
   }
 
-  const guild = store[guildId];
+  const guild = store[key];
   if (!Array.isArray(guild.words)) guild.words = [];
   if (!Array.isArray(guild.blockedLinks)) guild.blockedLinks = [];
   if (!guild.customCommands || typeof guild.customCommands !== "object") guild.customCommands = {};
@@ -171,8 +178,8 @@ function getGuildData(guildId) {
   if (!guild.purchaseLinks || typeof guild.purchaseLinks !== "object") {
     guild.purchaseLinks = { classes: [], ads6h: [], ads24h: [], extras: [] };
   }
-  for (const key of ["classes", "ads6h", "ads24h", "extras"]) {
-    if (!Array.isArray(guild.purchaseLinks[key])) guild.purchaseLinks[key] = [];
+  for (const catKey of ["classes", "ads6h", "ads24h", "extras"]) {
+    if (!Array.isArray(guild.purchaseLinks[catKey])) guild.purchaseLinks[catKey] = [];
   }
   if (!guild.modStats || typeof guild.modStats !== "object") guild.modStats = {};
   if (!guild.birthdays || typeof guild.birthdays !== "object") guild.birthdays = {};
@@ -215,15 +222,6 @@ function canManageGuild(message) {
   );
 }
 
-function canBanUsers(message) {
-  if (!message.member) return false;
-  return (
-    message.member.id === botCore.BOT_OWNER_ID ||
-    message.member.permissions.has(PermissionsBitField.Flags.Administrator) ||
-    message.member.permissions.has(PermissionsBitField.Flags.BanMembers)
-  );
-}
-
 function isStaffMember(member) {
   if (!member) return false;
   return botCore.isGuildStaff(member);
@@ -238,7 +236,7 @@ function canUseFunCommand(message) {
   if (!message.guild) return true;
   if (isStaffMember(message.member) || canManageGuild(message)) return true;
   const funCh = getFunChannelId(message.guild.id);
-  if (!funCh) return true; // Works in any channel unless configured via /setup funchannel
+  if (!funCh) return true;
   return message.channel.id === funCh;
 }
 
@@ -268,34 +266,15 @@ async function findTargetMember(message, args) {
   );
 }
 
-function parseDuration(input) {
-  if (!input) return null;
-  const match = String(input)
-    .trim()
-    .toLowerCase()
-    .match(/^(\d+)(s|sec|m|min|h|hr|d|day|days|w|wk|week|weeks)$/);
-
-  if (!match) return null;
-  const amount = Number.parseInt(match[1], 10);
-  if (!Number.isFinite(amount) || amount <= 0) return null;
-  const unit = match[2];
-
-  if (["s", "sec"].includes(unit)) return amount * 1000;
-  if (["m", "min"].includes(unit)) return amount * 60 * 1000;
-  if (["h", "hr"].includes(unit)) return amount * 60 * 60 * 1000;
-  if (["d", "day", "days"].includes(unit)) return amount * 24 * 60 * 60 * 1000;
-  if (["w", "wk", "week", "weeks"].includes(unit)) return amount * 7 * 24 * 60 * 60 * 1000;
-
-  return null;
-}
-
 function escapeRegex(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function containsBlacklistedWord(content, words) {
-  const text = content.toLowerCase();
-  for (const word of words) {
+function containsBlacklistedWord(content, words = []) {
+  const text = String(content || "").toLowerCase();
+  const combined = [...CORE_BLACKLIST, ...PROTECTED_BLACKLIST, ...(Array.isArray(words) ? words : [])];
+
+  for (const word of combined) {
     const clean = String(word).toLowerCase().trim();
     if (!clean) continue;
     const letters = clean.split("").map(escapeRegex).join("[\\s._-]*");
@@ -321,7 +300,7 @@ async function sendAutomodLog(message, word) {
       { name: "User", value: `${message.author.tag}`, inline: true },
       { name: "Channel", value: `${message.channel}`, inline: true },
       { name: "Matched", value: `\`${word}\``, inline: true },
-      { name: "Message", value: message.content.slice(0, 1000) || "*Empty*", inline: false }
+      { name: "Message", value: (message.content || "*Empty*").slice(0, 1000), inline: false }
     )
     .setTimestamp();
 
@@ -330,7 +309,7 @@ async function sendAutomodLog(message, word) {
 
 async function sendModLog(embed, targetChannelId = null, content = undefined, guildId = null) {
   const channelId = targetChannelId || resolveLogChannelId(guildId);
-  if (!channelId) return;
+  if (!channelId || !client) return;
 
   const log = await client.channels.fetch(channelId).catch(() => null);
   if (!log || !log.isTextBased()) return;
@@ -478,6 +457,9 @@ async function registerSlashCommands() {
   for (const cmd of [...botCore.coreSlashCommands, ...extraCommands]) {
     mergedMap.set(cmd.name, cmd.toJSON());
   }
+  if (purchaseCommand?.data) {
+    mergedMap.set(purchaseCommand.data.name, purchaseCommand.data.toJSON());
+  }
   const commands = Array.from(mergedMap.values());
 
   const rest = new REST({ version: "10" }).setToken(process.env.DISCORD_TOKEN);
@@ -605,7 +587,6 @@ async function handleCommands(message, getGuildDataFn) {
     return true;
   }
 
-  // Delegate all core moderation (including restart-safe tempban) to commands/moderation.js
   if (["warn", "warnings", "cases", "unwarn", "mute", "timeout", "unmute", "kick", "ban", "tempban", "tempbans", "unban"].includes(command)) {
     const sendTempReply = async (msg, text) => {
       const r = await msg.reply(text).catch(() => null);
@@ -677,7 +658,7 @@ async function handleCommands(message, getGuildDataFn) {
     const embed = new EmbedBuilder()
       .setTitle("🎁 Daily Reward Claimed!")
       .setDescription(
-        `You successfully collected your daily reward of **${rewardAmount} DON**!${
+        `You successfully collected your daily reward of **${rewardAmount} Coins**!${
           isMarried ? `\n💍 *Marriage Bonus Active* (Ring: **${ringType}**) ✨` : ""
         }`
       )
@@ -788,7 +769,6 @@ async function handleCommands(message, getGuildDataFn) {
   }
 
   if (command === "roleicon") return roleIconCommand.execute(message, args);
-  if (command === "rolecreate") return roleCreateCommand.execute(message, args);
   if (command === "otherroles") return otherRolesCommand.execute(message, args, prefix);
 
   if (command === "bday" || command === "birthday") {
@@ -809,14 +789,13 @@ async function handleCommands(message, getGuildDataFn) {
 
   if (command === "timer") return handleTimerCommand(message, args);
   if (command === "slowmode") return handleChannelToolsCommand(message, args, prefix, command, canManageGuild);
-  if (command === "purchase" || command === "buy") return handlePurchaseCommand(message);
-  if (command === "purchedit" || command === "editpurch") return handlePurchEditCommand(message, args);
+  if (command === "purchase" || command === "buy") {
+    return purchaseCommand.execute(message, args, prefix, getGuildDataFn, saveData);
+  }
   if (command === "afk") return handleAfkCommand(message, args, prefix, getGuildDataFn, saveData);
-  if (command === "auction") return handleAuctionCommand(message, args, prefix);
-  if (command === "bid") return handleAuctionCommand(message, ["bid", ...args], prefix);
   if (command === "modlogs") return handleModLogsCommand(message, args, prefix, getGuildDataFn);
   if (command === "verify") return handleVerifyCommand(message, args, prefix, getGuildDataFn, saveData);
-  if (command === "translate") return handleTranslateCommand(message, args);
+  if (command === "translate") return handleTranslateCommand(message, args, prefix);
   if (command === "prefix") return message.reply(`Current prefix: \`${prefix}\``);
 
   if (command === "setprefix") {
@@ -880,546 +859,75 @@ async function handleCommands(message, getGuildDataFn) {
 }
 
 async function processExpiredTempRoles(clientInstance) {
+  if (!clientInstance) return;
   const now = Date.now();
-  for (const guildId in store) {
+  let anyChanged = false;
+
+  for (const guildId of Object.keys(store)) {
     const guildData = store[guildId];
     if (!Array.isArray(guildData?.tempRoles) || !guildData.tempRoles.length) continue;
 
     const remaining = [];
-    let changed = false;
+    let guildChanged = false;
 
     for (const record of guildData.tempRoles) {
-      if (now >= record.expiry) {
-        changed = true;
-        try {
-          const guild = await clientInstance.guilds.fetch(guildId).catch(() => null);
-          if (!guild) continue;
-          const member = await guild.members.fetch(record.userId).catch(() => null);
-          const role = await guild.roles.fetch(record.roleId).catch(() => null);
-          if (member && role && member.roles.cache.has(role.id)) {
-            await member.roles.remove(role, "Temporary role duration expired.");
-          }
-        } catch (err) {
-          console.error("[TEMPROLE ERROR]:", err);
-        }
-      } else {
+      if (!record || now < Number(record.expiry || 0)) {
         remaining.push(record);
-      }
-    }
-
-    if (changed) {
-      store[guildId].tempRoles = remaining;
-      saveData();
-    }
-  }
-}
-
-const WARN_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
-
-async function processExpiredWarnings(clientInstance) {
-  const now = Date.now();
-  for (const guildId in store) {
-    const guildData = store[guildId];
-    if (!guildData?.warnings || typeof guildData.warnings !== "object") continue;
-
-    let changed = false;
-    for (const [userId, userWarns] of Object.entries(guildData.warnings)) {
-      if (!Array.isArray(userWarns) || !userWarns.length) continue;
-
-      const latestTimestamp = userWarns.reduce((maxTs, w) => {
-        const parsed = w?.date ? new Date(w.date).getTime() : 0;
-        return Number.isFinite(parsed) && parsed > maxTs ? parsed : maxTs;
-      }, 0);
-
-      if (latestTimestamp && now - latestTimestamp >= WARN_EXPIRY_MS) {
-        const clearedCount = userWarns.length;
-        guildData.warnings[userId] = [];
-        changed = true;
-
-        const embed = new EmbedBuilder()
-          .setTitle("⏳ Warnings Expired & Cleared")
-          .setColor(0x3b82f6)
-          .setDescription(`Cleared **${clearedCount}** warning(s) for <@${userId}> after **30 days**.`)
-          .setTimestamp();
-
-        await sendModLog(embed, null, undefined, guildId);
-      }
-    }
-
-    if (changed) saveData();
-  }
-}
-
-async function startBot() {
-  client = new Client({
-    intents: [
-      GatewayIntentBits.Guilds,
-      GatewayIntentBits.GuildMessages,
-      GatewayIntentBits.GuildMembers,
-      GatewayIntentBits.MessageContent,
-      GatewayIntentBits.DirectMessages
-    ],
-    partials: [Partials.Channel]
-  });
-
-  client.on("guildCreate", (guild) => {
-    botCore.resetGuild(guild.id);
-    getGuildData(guild.id);
-    console.log(`✨ Initialized clean config for server: ${guild.name} (${guild.id})`);
-  });
-
-  client.on("messageDelete", (message) => {
-    if (message?.guild && !message.author?.bot) saveSnipe(message);
-  });
-
-  client.once("clientReady", async () => {
-    console.log(`✅ Logged in as ${client.user.tag}!`);
-    await registerSlashCommands();
-
-    initTempbanScheduler(client);
-
-    processExpiredTempRoles(client);
-    const tempRoleTimer = setInterval(() => processExpiredTempRoles(client), 60 * 1000);
-    if (typeof tempRoleTimer.unref === "function") tempRoleTimer.unref();
-
-    processExpiredWarnings(client).catch(console.error);
-    const warnExpiryTimer = setInterval(() => processExpiredWarnings(client).catch(console.error), 60 * 60 * 1000);
-    if (typeof warnExpiryTimer.unref === "function") warnExpiryTimer.unref();
-
-    try {
-      const { loadAfks } = require("./commands/afk.js");
-      if (typeof loadAfks === "function") loadAfks(store || {});
-    } catch (err) {
-      console.error("Failed to load AFK memory layers:", err);
-    }
-
-    initTimers(client);
-    const bdayTimer = setInterval(() => {
-      checkBirthdays(client, getGuildData, saveData).catch(console.error);
-    }, 60 * 60 * 1000);
-    if (typeof bdayTimer.unref === "function") bdayTimer.unref();
-    checkBirthdays(client, getGuildData, saveData).catch(console.error);
-  });
-
-  client.on("interactionCreate", async (interaction) => {
-    try {
-      const guildId = interaction.guild?.id || null;
-      const data = guildId ? getGuildData(guildId) : {};
-      const coreCfg = guildId ? botCore.getGuild(guildId) : null;
-      const currentPrefix = coreCfg?.prefix || data.prefix || DEFAULT_PREFIX;
-
-      if (interaction.isStringSelectMenu() && interaction.customId === "cmdinfo_select") {
-        const selectedCategory = interaction.values[0];
-        const embed = commandInfoCommand.getEmbedForCategory(selectedCategory, data, currentPrefix);
-        const components = commandInfoCommand.getComponents(selectedCategory);
-        await interaction.update({ embeds: [embed], components }).catch(() => null);
-        return;
+        continue;
       }
 
-      if (interaction.isButton() && interaction.customId === "cmdinfo_reset") {
-        const embed = commandInfoCommand.getEmbedForCategory("main", data, currentPrefix);
-        const components = commandInfoCommand.getComponents("main");
-        await interaction.update({ embeds: [embed], components }).catch(() => null);
-        return;
-      }
+      guildChanged = true;
+      anyChanged = true;
 
-      if (interaction.isButton() && interaction.customId === "open_appeal_modal") {
-        const modal = new ModalBuilder()
-          .setCustomId("ban_appeal_modal_submit")
-          .setTitle("Formal Server Ban Appeal");
-
-        const q1 = new TextInputBuilder()
-          .setCustomId("appeal_reason_why")
-          .setLabel("1. Describe the events leading up to your ban.")
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(true);
-
-        const q2 = new TextInputBuilder()
-          .setCustomId("appeal_accountability")
-          .setLabel("2. Do you acknowledge your rule violation?")
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(true);
-
-        const q3 = new TextInputBuilder()
-          .setCustomId("appeal_future_plan")
-          .setLabel("3. What will you do differently if unbanned?")
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(true);
-
-        modal.addComponents(
-          new ActionRowBuilder().addComponents(q1),
-          new ActionRowBuilder().addComponents(q2),
-          new ActionRowBuilder().addComponents(q3)
-        );
-        return await interaction.showModal(modal);
-      }
-
-      if (interaction.isModalSubmit() && interaction.customId === "ban_appeal_modal_submit") {
-        const answerEvents = interaction.fields.getTextInputValue("appeal_reason_why");
-        const answerAccountability = interaction.fields.getTextInputValue("appeal_accountability");
-        const answerPlan = interaction.fields.getTextInputValue("appeal_future_plan");
-
-        await interaction.reply({
-          content: "✅ Your formal ban appeal has been submitted successfully to the staff team for review!",
-          flags: 64
-        });
-
-        const staffChannelId = resolveLogChannelId(guildId);
-        if (staffChannelId) {
-          const staffChannel = await interaction.client.channels.fetch(staffChannelId).catch(() => null);
-          if (staffChannel && staffChannel.isTextBased()) {
-            const appealReviewEmbed = new EmbedBuilder()
-              .setTitle("📥 Formal Ban Appeal Received")
-              .setColor(0x3b82f6)
-              .addFields(
-                { name: "👤 Appellant User", value: `${interaction.user.tag} (\`${interaction.user.id}\`)`, inline: false },
-                { name: "📜 1. Incident Description", value: answerEvents.slice(0, 1000), inline: false },
-                { name: "🧠 2. Accountability & Reflection", value: answerAccountability.slice(0, 1000), inline: false },
-                { name: "🤝 3. Plan for Future Conduct", value: answerPlan.slice(0, 1000), inline: false }
-              )
-              .setTimestamp();
-            await staffChannel.send({ embeds: [appealReviewEmbed] }).catch(() => null);
-          }
-        }
-        return;
-      }
-
-      if (interaction.isChatInputCommand()) {
-        if (await botCore.handleCoreSlash(interaction)) return;
-
-        const funSlashCommands = ["8ball", "coinflip", "roll", "rps", "ship", "shop", "marry", "divorce", "marriages", "adopt", "daily"];
-        const restrictedCh = getFunChannelId(guildId);
-        if (funSlashCommands.includes(interaction.commandName) && restrictedCh && interaction.guild) {
-          const isStaff = isStaffMember(interaction.member);
-          if (!isStaff && interaction.channelId !== restrictedCh) {
-            return await interaction.reply({
-              content: `❌ You can only use fun commands inside <#${restrictedCh}>!`,
-              flags: 64
-            });
-          }
-        }
-
-        if (interaction.commandName === "giveaway") {
-          return giveawayCommand.execute(interaction, getGuildData, saveData);
-        }
-
-        if (interaction.commandName === "8ball") {
-          const q = interaction.options.getString("question");
-          const answers = [
-            "🎱 It is certain.", "🎱 Without a doubt.", "🎱 Yes - definitely.",
-            "🎱 Most likely.", "🎱 Reply hazy, try again.", "🎱 Ask again later.",
-            "🎱 Don't count on it.", "🎱 My reply is no.", "🎱 Very doubtful."
-          ];
-          return await interaction.reply({ content: `🔮 **Question:** ${q}\n${answers[Math.floor(Math.random() * answers.length)]}` });
-        }
-
-        if (interaction.commandName === "coinflip") {
-          return await interaction.reply({ content: `The coin landed on **${Math.random() < 0.5 ? "🪙 Heads!" : "🪙 Tails!"}**` });
-        }
-
-        if (interaction.commandName === "roll") {
-          const max = Math.max(1, interaction.options.getInteger("max") || 100);
-          return await interaction.reply({ content: `🎲 You rolled a **${Math.floor(Math.random() * max) + 1}** (1-${max})` });
-        }
-
-        if (interaction.commandName === "rps") {
-          const userChoice = interaction.options.getString("choice");
-          const choices = ["rock", "paper", "scissors"];
-          const botChoice = choices[Math.floor(Math.random() * choices.length)];
-          const outcome =
-            userChoice === botChoice
-              ? "It's a tie! 🤝"
-              : (userChoice === "rock" && botChoice === "scissors") ||
-                (userChoice === "paper" && botChoice === "rock") ||
-                (userChoice === "scissors" && botChoice === "paper")
-              ? "You win! 🎉"
-              : "I win! 😈";
-          return await interaction.reply({ content: `🎮 You chose **${userChoice}**, I chose **${botChoice}**. ${outcome}` });
-        }
-
-        if (interaction.commandName === "ship") {
-          const user1 = interaction.options.getUser("first") || interaction.user;
-          const user2 = interaction.options.getUser("second");
-          if (!user2) return await interaction.reply({ content: "❌ Select a second user to ship!", flags: 64 });
-          if (user1.id === user2.id) return await interaction.reply({ content: "❌ You can't ship someone with themselves!", flags: 64 });
-
-          const id1 = BigInt(user1.id);
-          const id2 = BigInt(user2.id);
-          const percentage = Number(((id1 > id2 ? id1 + id2 : id2 + id1)) % 101n);
-          const filled = Math.round((percentage / 100) * 6);
-          const bar = "💖".repeat(filled) + "🖤".repeat(6 - filled);
-
-          return await interaction.reply({
-            embeds: [
-              new EmbedBuilder()
-                .setColor(0xff69b4)
-                .setAuthor({ name: "💘 Compatibility Check" })
-                .setDescription(`**${user1.username}** × **${user2.username}**\n**${percentage}%** \`${bar}\``)
-            ]
-          });
-        }
-
-        if (interaction.commandName === "daily") {
-          const gData = getGuildData(guildId || interaction.user.id);
-          if (!gData.economy) gData.economy = {};
-          if (!gData.economy[interaction.user.id]) gData.economy[interaction.user.id] = { balance: 0, lastDaily: 0 };
-
-          const userData = gData.economy[interaction.user.id];
-          const cooldownTime = 24 * 60 * 60 * 1000;
-          const now = Date.now();
-          if (now - (userData.lastDaily || 0) < cooldownTime) {
-            const left = cooldownTime - (now - userData.lastDaily);
-            const h = Math.floor(left / 3600000);
-            const m = Math.floor((left % 3600000) / 60000);
-            return await interaction.reply({ content: `⏳ Already claimed! Come back in **${h}h ${m}m**.`, flags: 64 });
-          }
-
-          userData.balance = (userData.balance || 0) + 1;
-          userData.lastDaily = now;
-          saveData();
-          return await interaction.reply({ content: `🎉 Claimed **1 DON**! Balance: **${userData.balance} DON**.` });
-        }
-
-        if (interaction.commandName === "shop" && typeof shopCommand?.execute === "function") {
-          const fakeMessage = {
-            author: interaction.user,
-            member: interaction.member,
-            guild: interaction.guild,
-            channel: interaction.channel,
-            reply: (payload) => interaction.reply(payload)
-          };
-          return shopCommand.execute(fakeMessage, [], currentPrefix, getGuildData, saveData, interaction);
-        }
-
-        if (["marry", "divorce", "marriages", "adopt"].includes(interaction.commandName)) {
-          await interaction.deferReply({ flags: 64 }).catch(() => null);
-          const targetUser =
-            interaction.options.getUser("user") ||
-            interaction.options.getUser("child") ||
-            interaction.options.getUser("target") ||
-            interaction.options.getUser("spouse");
-
-          const cmdArgs = [];
-          if (targetUser) cmdArgs.push(targetUser.id);
-          const ringOpt = interaction.options.getString?.("ring");
-          if (interaction.commandName === "marry" && ringOpt) cmdArgs.push(ringOpt);
-
-          const fakeMessage = {
-            content: `${currentPrefix}${interaction.commandName} ${cmdArgs.join(" ")}`.trim(),
-            author: interaction.user,
-            member: interaction.member,
-            guild: interaction.guild,
-            channel: interaction.channel,
-            mentions: {
-              members: { first: () => (targetUser ? interaction.guild?.members?.cache?.get(targetUser.id) : null) },
-              users: { first: () => targetUser || null }
-            },
-            reply: async (payload) => {
-              const body = typeof payload === "string" ? { content: payload } : payload;
-              if (interaction.deferred || interaction.replied) return interaction.editReply(body);
-              return interaction.reply({ ...body, flags: 64 });
-            },
-            delete: async () => null
-          };
-
-          return await handleCommands(fakeMessage, getGuildData);
-        }
-      }
-    } catch (err) {
-      console.error("Error handling interactionCreate event:", err);
-    }
-  });
-
-  client.on("messageCreate", async (message) => {
-    try {
-      if (message.author.bot || !message.content) return;
-
-      if (!message.guild) {
-        await message.channel.sendTyping().catch(() => null);
-        let dmHistory = [];
-        try {
-          const fetchedMsgs = await message.channel.messages.fetch({ limit: 50 });
-          dmHistory = Array.from(fetchedMsgs.values())
-            .reverse()
-            .map((m) => ({
-              role: m.author.id === client.user.id ? "assistant" : "user",
-              content: `${m.author.username}: ${m.content}`
-            }));
-        } catch (err) {
-          console.error("Failed to fetch DM history:", err);
-        }
-
-        const aiReply = await generateAiReply(message, message.content, dmHistory, 0).catch(() => null);
-        if (aiReply) {
-          return message.reply({
-            content: aiReply,
-            allowedMentions: { parse: [], repliedUser: true }
-          });
-        }
-        return;
-      }
-
-      const data = getGuildData(message.guild.id);
-      const coreCfg = botCore.getGuild(message.guild.id);
-      const prefix = coreCfg?.prefix || data.prefix || DEFAULT_PREFIX;
-
-      if (!data.economy) data.economy = {};
-      const userId = message.author.id;
-      if (!data.economy[userId]) {
-        data.economy[userId] = { balance: 0, coins: 0, lastDaily: 0, lastMessagePointTime: 0 };
-      }
-
-      const userData = data.economy[userId];
-      const now = Date.now();
-      if (now - (userData.lastMessagePointTime || 0) > 45000 && message.content.trim().length > 3) {
-        userData.lastMessagePointTime = now;
-        userData.balance = (userData.balance || 0) + 0.25;
-        userData.coins = (userData.coins || 0) + 0.25;
-        saveData();
-      }
-
-      if (typeof botCore.processAfkMessage === "function") {
-        await botCore.processAfkMessage(message);
-      }
-      if (typeof handleAfkMentionsAndReturn === "function") {
-        const userReturned = await handleAfkMentionsAndReturn(message, prefix, getGuildData, saveData);
-        if (userReturned) return;
-      }
-
-      const inviteBypassRoleId = coreCfg?.inviteBypassRoleId || process.env.INVITE_BYPASS_ROLE_ID || "";
-      const hasBypassDiscordInvite = inviteBypassRoleId
-        ? Boolean(message.member?.roles?.cache?.has(inviteBypassRoleId))
-        : false;
-      const discordInviteRegex = /(https?:\/\/)?(www\.)?(discord\.gg|discord\.com\/invite)\/\S+/i;
-      const allowDiscordInvite = hasBypassDiscordInvite && discordInviteRegex.test(message.content);
-
-      const protectedWord = containsBlacklistedWord(message.content, PROTECTED_BLACKLIST);
-      if (protectedWord) {
-        await message.delete().catch(() => null);
-        await sendAutomodLog(message, protectedWord);
-        return;
-      }
-
-      if (!message.content.startsWith(prefix) && !hasBypassRole(message) && !allowDiscordInvite) {
-        const word = containsBlacklistedWord(message.content, [
-          ...CORE_BLACKLIST,
-          ...(data.words || []),
-          ...(data.blockedLinks || [])
-        ]);
-        if (word) {
-          await message.delete().catch(() => null);
-          await sendAutomodLog(message, word);
-          return;
-        }
-      }
-
-      if (data.autoResponses && typeof data.autoResponses === "object") {
-        const contentLower = message.content.toLowerCase();
-        for (const [trigger, arData] of Object.entries(data.autoResponses)) {
-          if (contentLower.includes(trigger)) {
-            const payload = {};
-            if (arData.text) payload.content = arData.text;
-            if (arData.image) payload.embeds = [new EmbedBuilder().setColor(0xff69b4).setImage(arData.image)];
-            if (payload.content || payload.embeds) {
-              await message.channel.send(payload).catch(() => null);
-            }
-            break;
-          }
-        }
-      }
-
-      if (Array.isArray(data.countedChannels) && data.countedChannels.includes(message.channel.id)) {
-        if (!data.messageStats) data.messageStats = {};
-        const uid = message.author.id;
-        const nowDate = new Date();
-        const utcYear = nowDate.getUTCFullYear();
-        const utcMonth = nowDate.getUTCMonth();
-        const utcDate = nowDate.getUTCDate();
-        const dateStr = `${utcYear}-${String(utcMonth + 1).padStart(2, "0")}-${String(utcDate).padStart(2, "0")}`;
-        const monthStr = `${utcYear}-${String(utcMonth + 1).padStart(2, "0")}`;
-
-        const d = new Date(Date.UTC(utcYear, utcMonth, utcDate));
-        const day = d.getUTCDay();
-        const diff = d.getUTCDate() - day + (day === 0 ? -6 : 1);
-        const weekStr = new Date(d.setUTCDate(diff)).toISOString().split("T")[0];
-
-        if (!data.messageStats[uid]) {
-          data.messageStats[uid] = {
-            total: 0,
-            daily: { date: dateStr, count: 0 },
-            weekly: { week: weekStr, count: 0 },
-            monthly: { month: monthStr, count: 0 }
-          };
-        }
-
-        const stats = data.messageStats[uid];
-        if (stats.daily.date !== dateStr) { stats.daily.date = dateStr; stats.daily.count = 0; }
-        if (stats.weekly.week !== weekStr) { stats.weekly.week = weekStr; stats.weekly.count = 0; }
-        if (stats.monthly.month !== monthStr) { stats.monthly.month = monthStr; stats.monthly.count = 0; }
-
-        stats.total++;
-        stats.daily.count++;
-        stats.weekly.count++;
-        stats.monthly.count++;
-        saveData();
-      }
-
-      const wasCommand = await handleCommands(message, getGuildData);
-      if (wasCommand) return;
-
-      const lowerContent = message.content.toLowerCase();
-      const isAiCommand = lowerContent.startsWith(`${prefix.toLowerCase()}ai`);
-      const isBotMentioned = message.mentions.has(client.user.id) && !message.mentions.everyone;
-      let isReplyToBot = false;
-      if (message.reference?.messageId) {
-        const repliedMsg =
-          message.channel.messages.cache.get(message.reference.messageId) ||
-          (await message.channel.messages.fetch(message.reference.messageId).catch(() => null));
-        if (repliedMsg && repliedMsg.author.id === client.user.id) isReplyToBot = true;
-      }
-
-      if (!isAiCommand && !isReplyToBot && !isBotMentioned) return;
-
-      let triggerText = message.content;
-      if (isAiCommand) {
-        triggerText = message.content.slice(`${prefix}ai`.length).trim();
-        if (!triggerText) return message.reply(`Usage: \`${prefix}ai [your question]\``);
-      } else if (isBotMentioned) {
-        triggerText = message.content.replace(new RegExp(`<@!?${client.user.id}>`, "g"), "").trim();
-        if (!triggerText) return message.reply("Hey! How can I help you today?");
-      }
-
-      await message.channel.sendTyping().catch(() => null);
-      let channelHistory = [];
       try {
-        const fetchedMsgs = await message.channel.messages.fetch({ limit: 50 });
-        channelHistory = Array.from(fetchedMsgs.values())
-          .reverse()
-          .map((m) => ({
-            role: m.author.id === client.user.id ? "assistant" : "user",
-            content: `${m.author.username}: ${m.content}`
-          }));
+        const guild =
+          clientInstance.guilds.cache.get(guildId) ||
+          (await clientInstance.guilds.fetch(guildId).catch(() => null));
+        if (!guild) continue;
+
+        const member =
+          guild.members.cache.get(record.userId) ||
+          (await guild.members.fetch(record.userId).catch(() => null));
+        if (member && record.roleId && member.roles.cache.has(record.roleId)) {
+          await member.roles.remove(record.roleId, "Temporary role expired").catch(() => null);
+        }
       } catch (err) {
-        console.error("Failed to fetch channel history:", err);
+        console.error(`[tempRoles] Failed removing expired role in ${guildId}:`, err);
       }
-
-      const aiReply = await generateAiReply(message, triggerText, channelHistory, 0).catch((err) => {
-        console.error("AI reply error:", err);
-        return null;
-      });
-
-      if (aiReply) {
-        return await message.reply({
-          content: aiReply,
-          allowedMentions: { parse: [], repliedUser: true }
-        });
-      }
-    } catch (err) {
-      console.error("Error running inside messageCreate pipeline:", err);
     }
-  });
 
-  await client.login(process.env.DISCORD_TOKEN);
+    if (guildChanged) {
+      guildData.tempRoles = remaining;
+    }
+  }
+
+  if (anyChanged) {
+    saveData();
+  }
 }
 
-module.exports = { startBot };
+module.exports = {
+  Client,
+  GatewayIntentBits,
+  Partials,
+  DATA_FILE,
+  loadData,
+  saveData,
+  getGuildData,
+  containsBlacklistedWord,
+  hasBypassRole,
+  sendAutomodLog,
+  sendModLog,
+  registerSlashCommands,
+  saveSnipe,
+  handleCommands,
+  processExpiredTempRoles,
+  initTimers,
+  initTempbanScheduler,
+  checkBirthdays,
+  handleAfkMentionsAndReturn,
+  giveawayCommand,
+  setClient(instance) {
+    client = instance;
+  }
+};
