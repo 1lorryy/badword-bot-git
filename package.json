@@ -4,18 +4,22 @@
   "description": "Discord moderation bot with dashboard",
   "main": "index.js",
   "type": "commonjs",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "check": "node --check index.js"
   },
   "dependencies": {
     "@napi-rs/canvas": "^0.1.59",
     "@vitalets/google-translate-api": "^9.2.0",
     "chroma-js": "^2.4.2",
-    "discord.js": "^14.14.0",
+    "discord.js": "^14.16.3",
     "dotenv": "^17.4.1",
     "express": "^5.2.1",
     "express-session": "^1.19.0",
     "jimp": "^0.22.12",
-    "openai": "latest"
+    "openai": "^4.77.0"
   }
 }
