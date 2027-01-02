@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { PermissionsBitField, EmbedBuilder } = require("discord.js");
+const { getModerationSetup } = require("../guildConfig");
 
 const VOLUME_DIR = fs.existsSync("/data") ? "/data" : path.join(__dirname, "..");
 const DATA_FILE = process.env.MOD_DATA_FILE || path.join(VOLUME_DIR, "moderation-data.json");
@@ -75,6 +76,35 @@ function ensureGuild(data, guildId) {
     data[key].nextCaseId = maxId + 1;
   }
   return data[key];
+}
+
+function getGuildLogChannelId(guildId) {
+  const setup = getModerationSetup(guildId);
+  return setup.logChannelId || process.env.LOG_CHANNEL_ID || null;
+}
+
+function isBypassedBySetup(member, guildId) {
+  if (!member || !guildId) return false;
+  const { bypassRoleId } = getModerationSetup(guildId);
+  return Boolean(bypassRoleId && member.roles?.cache?.has(bypassRoleId));
+}
+
+async function sendGuildModLog(client, guildId, embed) {
+  const channelId = getGuildLogChannelId(guildId);
+  if (!channelId || !client) return;
+  const ch = client.channels?.cache?.get(channelId) || (await client.channels.fetch(channelId).catch(() => null));
+  if (ch?.isTextBased?.()) {
+    await ch.send({ embeds: [embed] }).catch(() => null);
+  }
+}
+
+function hasModPermission(message, canManageGuild, requiredPerm = null) {
+  if (canManageGuild?.(message)) return true;
+  const member = message.member;
+  if (!member) return false;
+  if (member.permissions.has(PermissionsBitField.Flags.Administrator)) return true;
+  if (requiredPerm && member.permissions.has(requiredPerm)) return true;
+  return false;
 }
 
 function parseId(input) {
@@ -290,6 +320,16 @@ async function processExpiredTempbans(client) {
           }
         }
       }
+
+      await sendGuildModLog(
+        client,
+        guildId,
+        new EmbedBuilder()
+          .setColor(0x57f287)
+          .setTitle("🔓 Tempban Expired")
+          .setDescription(`Automatically unbanned **${tb.userTag}** (\`${tb.userId}\`).`)
+          .setTimestamp()
+      );
     }
 
     if (remaining.length !== guildData.tempbans.length) {
@@ -323,10 +363,11 @@ async function handleModerationCommand(message, args, command, prefix, canManage
   initTempbanScheduler(client);
 
   const botName = client?.user?.username || "Bot";
+  const guildId = message.guild.id;
 
   // WARN
   if (command === "warn") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.ModerateMembers)) {
       await sendTempReply(message, "❌ You do not have permission to use this command.");
       return true;
     }
@@ -334,6 +375,10 @@ async function handleModerationCommand(message, args, command, prefix, canManage
     const member = await findMember(message, args[0]);
     if (!member) {
       await sendTempReply(message, `💡 Usage: \`${prefix}warn @user [reason]\``);
+      return true;
+    }
+    if (isBypassedBySetup(member, guildId)) {
+      await sendTempReply(message, "❌ That member has the server bypass role.");
       return true;
     }
 
@@ -344,10 +389,10 @@ async function handleModerationCommand(message, args, command, prefix, canManage
     }
 
     const reason = args.slice(1).join(" ") || "No reason provided";
-    const modCase = addCase(message.guild.id, "warn", member.user, message.author, reason);
+    const modCase = addCase(guildId, "warn", member.user, message.author, reason);
     await sendDM(member.user, message.guild.name, "Warning", reason);
 
-    const activeWarns = getUserCases(message.guild.id, member.id).filter((c) => c.type === "warn" && c.active).length;
+    const activeWarns = getUserCases(guildId, member.id).filter((c) => c.type === "warn" && c.active).length;
 
     const embed = new EmbedBuilder()
       .setColor(0xfee75c)
@@ -362,13 +407,14 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       .setFooter({ text: `${botName} • Persistent Mod Logs` })
       .setTimestamp();
 
+    await sendGuildModLog(client, guildId, embed);
     await message.reply({ embeds: [embed] });
     return true;
   }
 
   // NOTE
   if (command === "note") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.ModerateMembers)) {
       await sendTempReply(message, "❌ You do not have permission to use this command.");
       return true;
     }
@@ -381,7 +427,7 @@ async function handleModerationCommand(message, args, command, prefix, canManage
     }
 
     const userObj = member.user || member;
-    const entry = addUserNote(message.guild.id, userObj, message.author, noteText);
+    const entry = addUserNote(guildId, userObj, message.author, noteText);
     await sendReply(message, `📝 Saved staff note \`#${entry.id}\` for **${userObj.tag || userObj.username}**.`);
     return true;
   }
@@ -393,7 +439,7 @@ async function handleModerationCommand(message, args, command, prefix, canManage
     const member = (await findMember(message, targetArg)) || (await findUser(client, targetArg)) || message.member;
     const targetUser = member.user || member;
 
-    const allCases = getUserCases(message.guild.id, targetUser.id);
+    const allCases = getUserCases(guildId, targetUser.id);
     const filtered = showAll ? allCases : allCases.filter((c) => c.active);
 
     if (!filtered.length) {
@@ -407,7 +453,7 @@ async function handleModerationCommand(message, args, command, prefix, canManage
     }
 
     const data = loadData();
-    const guildStore = ensureGuild(data, message.guild.id);
+    const guildStore = ensureGuild(data, guildId);
     const notes = guildStore.notes.filter((n) => n.userId === targetUser.id).slice(-3);
 
     const formatted = filtered
@@ -440,7 +486,7 @@ async function handleModerationCommand(message, args, command, prefix, canManage
 
   // UNWARN
   if (command === "unwarn") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.ModerateMembers)) {
       await sendTempReply(message, "❌ You do not have permission.");
       return true;
     }
@@ -449,7 +495,7 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       await sendTempReply(message, `💡 Usage: \`${prefix}unwarn <caseID>\``);
       return true;
     }
-    const removed = removeWarnCase(message.guild.id, caseId, message.author);
+    const removed = removeWarnCase(guildId, caseId, message.author);
     if (!removed) {
       await sendTempReply(message, "❌ Active warn case not found.");
       return true;
@@ -458,9 +504,9 @@ async function handleModerationCommand(message, args, command, prefix, canManage
     return true;
   }
 
-  // CLEARWARNS (soft-archive, never wipes storage)
+  // CLEARWARNS
   if (command === "clearwarns") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.ModerateMembers)) {
       await sendTempReply(message, "❌ You do not have permission.");
       return true;
     }
@@ -470,14 +516,14 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       return true;
     }
     const userObj = target.user || target;
-    const count = archiveUserWarns(message.guild.id, userObj.id, message.author);
+    const count = archiveUserWarns(guildId, userObj.id, message.author);
     await sendReply(message, `✅ Archived **${count}** active warning(s) for **${userObj.tag || userObj.username}**.`);
     return true;
   }
 
   // MUTE / TIMEOUT
   if (["mute", "timeout"].includes(command)) {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.ModerateMembers)) {
       await sendTempReply(message, "❌ You do not have permission.");
       return true;
     }
@@ -488,6 +534,10 @@ async function handleModerationCommand(message, args, command, prefix, canManage
     const member = await findMember(message, args[0]);
     if (!member) {
       await sendTempReply(message, `💡 Usage: \`${prefix}mute @user <time> [reason]\``);
+      return true;
+    }
+    if (isBypassedBySetup(member, guildId)) {
+      await sendTempReply(message, "❌ That member has the server bypass role.");
       return true;
     }
     const hierErr = checkHierarchy(message, member, "mute");
@@ -508,27 +558,25 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       await sendTempReply(message, "❌ Failed to mute user.");
       return true;
     }
-    const modCase = addCase(message.guild.id, "mute", member.user, message.author, `${durationText} — ${reason}`);
-    await message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setColor(0x57f287)
-          .setTitle("🔇 Member Muted")
-          .addFields(
-            { name: "Target", value: `${member.user} (\`${member.id}\`)`, inline: true },
-            { name: "Duration", value: `\`${durationText}\``, inline: true },
-            { name: "Case ID", value: `\`#${modCase.id}\``, inline: true },
-            { name: "Reason", value: reason, inline: false }
-          )
-          .setTimestamp()
-      ]
-    });
+    const modCase = addCase(guildId, "mute", member.user, message.author, `${durationText} — ${reason}`);
+    const embed = new EmbedBuilder()
+      .setColor(0x57f287)
+      .setTitle("🔇 Member Muted")
+      .addFields(
+        { name: "Target", value: `${member.user} (\`${member.id}\`)`, inline: true },
+        { name: "Duration", value: `\`${durationText}\``, inline: true },
+        { name: "Case ID", value: `\`#${modCase.id}\``, inline: true },
+        { name: "Reason", value: reason, inline: false }
+      )
+      .setTimestamp();
+    await sendGuildModLog(client, guildId, embed);
+    await message.reply({ embeds: [embed] });
     return true;
   }
 
   // UNMUTE
   if (command === "unmute") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.ModerateMembers)) {
       await sendTempReply(message, "❌ You do not have permission.");
       return true;
     }
@@ -542,14 +590,14 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       await sendTempReply(message, "❌ Failed to unmute user.");
       return true;
     }
-    addCase(message.guild.id, "unmute", member.user, message.author, "Timeout removed");
+    addCase(guildId, "unmute", member.user, message.author, "Timeout removed");
     await sendReply(message, `🔊 Unmuted **${member.user.tag}**.`);
     return true;
   }
 
   // KICK
   if (command === "kick") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.KickMembers)) {
       await sendTempReply(message, "❌ You do not have permission.");
       return true;
     }
@@ -560,6 +608,10 @@ async function handleModerationCommand(message, args, command, prefix, canManage
     const member = await findMember(message, args[0]);
     if (!member) {
       await sendTempReply(message, `💡 Usage: \`${prefix}kick @user [reason]\``);
+      return true;
+    }
+    if (isBypassedBySetup(member, guildId)) {
+      await sendTempReply(message, "❌ That member has the server bypass role.");
       return true;
     }
     const hierErr = checkHierarchy(message, member, "kick");
@@ -574,26 +626,24 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       await sendTempReply(message, "❌ Failed to kick user.");
       return true;
     }
-    const modCase = addCase(message.guild.id, "kick", member.user, message.author, reason);
-    await message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setColor(0xffa500)
-          .setTitle("👢 Member Kicked")
-          .addFields(
-            { name: "Target", value: `**${member.user.tag}** (\`${member.id}\`)`, inline: true },
-            { name: "Case ID", value: `\`#${modCase.id}\``, inline: true },
-            { name: "Reason", value: reason, inline: false }
-          )
-          .setTimestamp()
-      ]
-    });
+    const modCase = addCase(guildId, "kick", member.user, message.author, reason);
+    const embed = new EmbedBuilder()
+      .setColor(0xffa500)
+      .setTitle("👢 Member Kicked")
+      .addFields(
+        { name: "Target", value: `**${member.user.tag}** (\`${member.id}\`)`, inline: true },
+        { name: "Case ID", value: `\`#${modCase.id}\``, inline: true },
+        { name: "Reason", value: reason, inline: false }
+      )
+      .setTimestamp();
+    await sendGuildModLog(client, guildId, embed);
+    await message.reply({ embeds: [embed] });
     return true;
   }
 
   // TEMPBAN
   if (command === "tempban") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.BanMembers)) {
       await sendTempReply(message, "❌ You do not have permission.");
       return true;
     }
@@ -609,6 +659,10 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       return true;
     }
     if (member) {
+      if (isBypassedBySetup(member, guildId)) {
+        await sendTempReply(message, "❌ That member has the server bypass role.");
+        return true;
+      }
       const hierErr = checkHierarchy(message, member, "tempban");
       if (hierErr) {
         await sendTempReply(message, hierErr);
@@ -629,7 +683,7 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       await sendTempReply(message, "❌ Failed to tempban user.");
       return true;
     }
-    upsertTempban(message.guild.id, {
+    upsertTempban(guildId, {
       userId: user.id,
       userTag: user.tag || user.username || user.id,
       moderatorId: message.author.id,
@@ -639,32 +693,30 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       reason,
       createdAt: new Date().toISOString()
     });
-    const modCase = addCase(message.guild.id, "tempban", user, message.author, `${durationText} — ${reason}`, { unbanAt, durationText });
-    await message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setColor(0xed4245)
-          .setTitle("⏳ Member Temporarily Banned")
-          .addFields(
-            { name: "Target", value: `**${user.tag || user.username}** (\`${user.id}\`)`, inline: true },
-            { name: "Duration", value: `\`${durationText}\``, inline: true },
-            { name: "Case ID", value: `\`#${modCase.id}\``, inline: true },
-            { name: "Unbans", value: `<t:${Math.floor(unbanAt / 1000)}:R>`, inline: false },
-            { name: "Reason", value: reason, inline: false }
-          )
-          .setTimestamp()
-      ]
-    });
+    const modCase = addCase(guildId, "tempban", user, message.author, `${durationText} — ${reason}`, { unbanAt, durationText });
+    const embed = new EmbedBuilder()
+      .setColor(0xed4245)
+      .setTitle("⏳ Member Temporarily Banned")
+      .addFields(
+        { name: "Target", value: `**${user.tag || user.username}** (\`${user.id}\`)`, inline: true },
+        { name: "Duration", value: `\`${durationText}\``, inline: true },
+        { name: "Case ID", value: `\`#${modCase.id}\``, inline: true },
+        { name: "Unbans", value: `<t:${Math.floor(unbanAt / 1000)}:R>`, inline: false },
+        { name: "Reason", value: reason, inline: false }
+      )
+      .setTimestamp();
+    await sendGuildModLog(client, guildId, embed);
+    await message.reply({ embeds: [embed] });
     return true;
   }
 
   // TEMPBANS LIST
   if (command === "tempbans") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.BanMembers)) {
       await sendTempReply(message, "❌ You do not have permission.");
       return true;
     }
-    const activeBans = getActiveTempbans(message.guild.id);
+    const activeBans = getActiveTempbans(guildId);
     if (!activeBans.length) {
       await sendReply(message, "ℹ️ No active temporary bans in this server.");
       return true;
@@ -688,7 +740,7 @@ async function handleModerationCommand(message, args, command, prefix, canManage
 
   // BAN
   if (command === "ban") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.BanMembers)) {
       await sendTempReply(message, "❌ You do not have permission.");
       return true;
     }
@@ -704,6 +756,10 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       return true;
     }
     if (member) {
+      if (isBypassedBySetup(member, guildId)) {
+        await sendTempReply(message, "❌ That member has the server bypass role.");
+        return true;
+      }
       const hierErr = checkHierarchy(message, member, "ban");
       if (hierErr) {
         await sendTempReply(message, hierErr);
@@ -717,27 +773,25 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       await sendTempReply(message, "❌ Failed to ban user.");
       return true;
     }
-    removeTempbanRecord(message.guild.id, user.id);
-    const modCase = addCase(message.guild.id, "ban", user, message.author, reason);
-    await message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setColor(0xed4245)
-          .setTitle("🔨 Member Banned")
-          .addFields(
-            { name: "Target", value: `**${user.tag || user.username}** (\`${user.id}\`)`, inline: true },
-            { name: "Case ID", value: `\`#${modCase.id}\``, inline: true },
-            { name: "Reason", value: reason, inline: false }
-          )
-          .setTimestamp()
-      ]
-    });
+    removeTempbanRecord(guildId, user.id);
+    const modCase = addCase(guildId, "ban", user, message.author, reason);
+    const embed = new EmbedBuilder()
+      .setColor(0xed4245)
+      .setTitle("🔨 Member Banned")
+      .addFields(
+        { name: "Target", value: `**${user.tag || user.username}** (\`${user.id}\`)`, inline: true },
+        { name: "Case ID", value: `\`#${modCase.id}\``, inline: true },
+        { name: "Reason", value: reason, inline: false }
+      )
+      .setTimestamp();
+    await sendGuildModLog(client, guildId, embed);
+    await message.reply({ embeds: [embed] });
     return true;
   }
 
   // UNBAN
   if (command === "unban") {
-    if (!canManageGuild(message)) {
+    if (!hasModPermission(message, canManageGuild, PermissionsBitField.Flags.BanMembers)) {
       await sendTempReply(message, "❌ You do not have permission.");
       return true;
     }
@@ -753,8 +807,8 @@ async function handleModerationCommand(message, args, command, prefix, canManage
       await sendTempReply(message, "❌ Could not unban that user ID.");
       return true;
     }
-    removeTempbanRecord(message.guild.id, userId);
-    if (user) addCase(message.guild.id, "unban", user, message.author, reason);
+    removeTempbanRecord(guildId, userId);
+    if (user) addCase(guildId, "unban", user, message.author, reason);
     await sendReply(message, `✅ Unbanned **${user ? user.tag || user.username : userId}**.`);
     return true;
   }
